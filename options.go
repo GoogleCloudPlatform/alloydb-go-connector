@@ -92,9 +92,13 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 		d.universeDomain = os.Getenv(universeDomainEnvVar)
 	}
 
-	// When detecting credentials below, pass the configured universe domain,
-	// which is empty when none is configured. Passing the default universe
-	// domain would override the universe_domain field of credentials JSON.
+	// When detecting credentials below:
+	// - Pass the configured universe domain, which is empty when none is
+	//   configured. Passing the default universe domain would override the
+	//   universe_domain field of credentials JSON.
+	// - Disable async token refresh when lazy refresh is enabled so that
+	//   cloud.google.com/go/auth refreshes tokens synchronously within the
+	//   caller's request context rather than spawning background goroutines.
 	switch {
 	case d.credentialsFile != "":
 		b, err := os.ReadFile(d.credentialsFile)
@@ -102,9 +106,10 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 			return nil, errtype.NewConfigError(err.Error(), "n/a")
 		}
 		c, err := credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:          []string{CloudPlatformScope},
-			CredentialsJSON: b,
-			UniverseDomain:  d.universeDomain,
+			Scopes:              []string{CloudPlatformScope},
+			CredentialsJSON:     b,
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, errtype.NewConfigError(err.Error(), "n/a")
@@ -112,9 +117,10 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 		d.clientOpts = append(d.clientOpts, option.WithAuthCredentials(WithUniverseDomainCredentials(c, d.clientUniverseDomain())))
 		// Now rebuild credentials with the Login Scope
 		c, err = credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:          []string{AlloyDBLoginScope},
-			CredentialsJSON: b,
-			UniverseDomain:  d.universeDomain,
+			Scopes:              []string{AlloyDBLoginScope},
+			CredentialsJSON:     b,
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, errtype.NewConfigError(err.Error(), "n/a")
@@ -122,9 +128,10 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 		d.iamAuthNTokenProvider = WithUniverseDomainCredentials(c, d.clientUniverseDomain()).TokenProvider
 	case d.credentialsJSON != nil:
 		c, err := credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:          []string{CloudPlatformScope},
-			CredentialsJSON: d.credentialsJSON,
-			UniverseDomain:  d.universeDomain,
+			Scopes:              []string{CloudPlatformScope},
+			CredentialsJSON:     d.credentialsJSON,
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, errtype.NewConfigError(err.Error(), "n/a")
@@ -133,9 +140,10 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 
 		// Now rebuild credentials with the Login Scope
 		c, err = credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:          []string{AlloyDBLoginScope},
-			CredentialsJSON: d.credentialsJSON,
-			UniverseDomain:  d.universeDomain,
+			Scopes:              []string{AlloyDBLoginScope},
+			CredentialsJSON:     d.credentialsJSON,
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, errtype.NewConfigError(err.Error(), "n/a")
@@ -155,16 +163,18 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 		// If a credentials file, credentials JSON, or a token source was not provided,
 		// default to Application Default Credentials.
 		c, err := credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:         []string{CloudPlatformScope},
-			UniverseDomain: d.universeDomain,
+			Scopes:              []string{CloudPlatformScope},
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, err
 		}
 		d.clientOpts = append(d.clientOpts, option.WithAuthCredentials(WithUniverseDomainCredentials(c, d.clientUniverseDomain())))
 		c, err = credentials.DetectDefault(&credentials.DetectOptions{
-			Scopes:         []string{AlloyDBLoginScope},
-			UniverseDomain: d.universeDomain,
+			Scopes:              []string{AlloyDBLoginScope},
+			UniverseDomain:      d.universeDomain,
+			DisableAsyncRefresh: d.lazyRefresh,
 		})
 		if err != nil {
 			return nil, err
@@ -297,6 +307,11 @@ func WithOptions(opts ...Option) Option {
 
 // WithCredentials returns an option that specifies an auth.Credentials object
 // to use for all AlloyDB API interactions.
+//
+// When used with WithLazyRefresh, the connector cannot override the
+// credential's token-caching configuration. Configure DisableAsyncRefresh on
+// credentials.DetectOptions or auth.CachedTokenProviderOptions to avoid
+// background token refreshes.
 func WithCredentials(c *auth.Credentials) Option {
 	return func(d *dialerConfig) {
 		d.credentials = c
@@ -307,6 +322,11 @@ func WithCredentials(c *auth.Credentials) Option {
 // authentication. When this option isn't set, the connector will use the
 // credentials configured with other options or Application Default Credentials
 // for IAM authentication.
+//
+// When used with WithLazyRefresh, the connector cannot override the
+// credential's token-caching configuration. Configure DisableAsyncRefresh on
+// credentials.DetectOptions or auth.CachedTokenProviderOptions to avoid
+// background token refreshes.
 func WithIAMAuthNCredentials(c *auth.Credentials) Option {
 	return func(d *dialerConfig) {
 		d.iamAuthNTokenProviderOverride = c.TokenProvider
@@ -464,6 +484,13 @@ func WithContextLogger(l debug.ContextLogger) Option {
 // environments where the CPU may be throttled, thus preventing a background
 // goroutine from running consistently (e.g., in Cloud Run the CPU is throttled
 // outside of a request context causing the background refresh to fail).
+//
+// When WithLazyRefresh is set, connector-managed credentials (Application
+// Default Credentials, WithCredentialsFile, and WithCredentialsJSON) also
+// disable asynchronous background token refreshes so OAuth2 tokens refresh
+// synchronously within the caller's context. When supplying custom credentials
+// via WithCredentials or WithIAMAuthNCredentials, configure
+// DisableAsyncRefresh: true on those credentials directly.
 func WithLazyRefresh() Option {
 	return func(d *dialerConfig) {
 		d.lazyRefresh = true
