@@ -1,21 +1,32 @@
 {
-  "extends": [
-    "config:recommended"
+  extends: [
+    'config:recommended',
   ],
-  "dependencyDashboardLabels": ["type: process"],
-  "commitMessagePrefix": "deps: ",
-  "postUpdateOptions": [
-    "gomodTidy"
+  dependencyDashboard: {
+    labels: [
+      'type: process',
+    ],
+  },
+  commitMessagePrefix: 'deps: ',
+  postUpdateOptions: [
+    'gomodTidy',
   ],
-  "packageRules": [
+  packageRules: [
     {
-      "matchManagers": ["github-actions"],
-      "groupName": "dependencies for github"
+      matchManagers: [
+        'github-actions',
+      ],
+      groupName: 'dependencies for github',
     },
     {
-      "groupName": "Non-major dependency updates",
-      "matchManagers": ["gomod"],
-      "matchUpdateTypes": ["minor", "patch"],
+      groupName: 'Non-major dependency updates',
+      matchManagers: [
+        'gomod',
+      ],
+      matchUpdateTypes: [
+        'minor',
+        'patch',
+      ],
     },
-  ]
+  ],
 }
