@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -1516,5 +1517,51 @@ func TestDialerCloseClosesMetricClient(t *testing.T) {
 	// Closing an already closed client returns an error.
 	if err := d.mClient.Close(); err == nil {
 		t.Fatal("expected the metric client to be closed")
+	}
+}
+
+func TestMetadataExchangeRejectsOversizedResponse(t *testing.T) {
+	d, err := NewDialer(
+		context.Background(),
+		WithTokenSource(stubTokenSource{}),
+		WithOptOutOfBuiltInTelemetry(),
+	)
+	if err != nil {
+		t.Fatalf("NewDialer() = %v", err)
+	}
+	defer d.Close()
+
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		// Read 4-byte request length and request body from the client.
+		var reqLenBuf [4]byte
+		if _, err := io.ReadFull(serverConn, reqLenBuf[:]); err != nil {
+			errCh <- err
+			return
+		}
+		reqLen := binary.BigEndian.Uint32(reqLenBuf[:])
+		reqBody := make([]byte, reqLen)
+		if _, err := io.ReadFull(serverConn, reqBody); err != nil {
+			errCh <- err
+			return
+		}
+		// Reply with an oversized response length (> maxMessageSize).
+		var respLenBuf [4]byte
+		binary.BigEndian.PutUint32(respLenBuf[:], maxMessageSize+1)
+		_, err := serverConn.Write(respLenBuf[:])
+		errCh <- err
+	}()
+
+	err = d.metadataExchange(context.Background(), clientConn, true, testInstanceURI)
+	if err == nil {
+		t.Fatal("metadataExchange() = nil, want error for oversized response")
+	}
+	if srvErr := <-errCh; srvErr != nil {
+		t.Fatalf("mock server error: %v", srvErr)
 	}
 }
