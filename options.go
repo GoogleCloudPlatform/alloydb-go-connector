@@ -150,17 +150,6 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 	case d.credentials != nil:
 		c := WithUniverseDomainCredentials(d.credentials, d.clientUniverseDomain())
 		d.iamAuthNTokenProvider = c.TokenProvider
-		if jsonBytes := d.credentials.JSON(); len(jsonBytes) > 0 {
-			loginCreds, err := credentials.DetectDefault(&credentials.DetectOptions{
-				Scopes:          []string{AlloyDBLoginScope},
-				CredentialsJSON: jsonBytes,
-				UniverseDomain:  d.universeDomain,
-			})
-			if err != nil {
-				return nil, errtype.NewConfigError(err.Error(), "n/a")
-			}
-			d.iamAuthNTokenProvider = WithUniverseDomainCredentials(loginCreds, d.clientUniverseDomain()).TokenProvider
-		}
 		d.clientOpts = append(d.clientOpts, option.WithAuthCredentials(c))
 	default:
 		// If a credentials file, credentials JSON, or a token source was not provided,
@@ -359,9 +348,9 @@ func WithDefaultDialOptions(opts ...DialOption) Option {
 // WithTokenSource returns an Option that specifies an OAuth2 token source to be
 // used as the basis for authentication.
 //
-// The metadata exchange sends an OAuth2 token on all dials unless overridden.
-// Use WithIAMAuthNTokenSource or WithIAMAuthNCredentials to set the token
-// source for login tokens separately from the API client token source.
+// Metadata exchange sends an OAuth2 token on all dials (not only IAM AuthN
+// dials). Use WithIAMAuthNTokenSource or WithIAMAuthNCredentials to set the
+// login token source separately from the API client token source.
 //
 // You may only use one of WithCredentials, WithCredentialsFile,
 // WithCredentialsJSON, or WithTokenSource, and at most one of

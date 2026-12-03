@@ -733,8 +733,11 @@ func (d *Dialer) metadataExchange(ctx context.Context, conn net.Conn, useIAMAuth
 	}
 
 	respSize := binary.BigEndian.Uint32(buf)
-	if respSize > maxMessageSize || int(respSize) > cap(buf) {
-		return fmt.Errorf("metadata exchange response size (%d) exceeds max allowed size (%d)", respSize, maxMessageSize)
+	if respSize == 0 {
+		return errEmptyMetadataExchangeResponse
+	}
+	if respSize > maxMessageSize {
+		return fmt.Errorf("%w: %d > %d", errOversizedMetadataExchangeResponse, respSize, maxMessageSize)
 	}
 	resp := buf[:respSize]
 	if _, err = io.ReadFull(conn, resp); err != nil {
@@ -757,6 +760,11 @@ func (d *Dialer) metadataExchange(ctx context.Context, conn net.Conn, useIAMAuth
 }
 
 const maxMessageSize = 16 * 1024 // 16 kb
+
+var (
+	errEmptyMetadataExchangeResponse     = errors.New("metadata exchange response size is 0")
+	errOversizedMetadataExchangeResponse = errors.New("metadata exchange response size exceeds max allowed size")
+)
 
 type buffer struct {
 	pool sync.Pool
