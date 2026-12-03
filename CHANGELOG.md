@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.20.1](https://github.com/GoogleCloudPlatform/alloydb-go-connector/compare/v1.20.0...v1.20.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* close the shared metric client only when the Dialer closes ([#861](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/861)) ([2d8570a](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/2d8570ac29ed85b663472c599c3c8be6861772be))
+* correctly honor universe domain ([#856](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/856)) ([f7af596](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/f7af59650248a889db970a868db979c156ee2e56))
+* honor universe domain with WithTokenSource ([#859](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/859)) ([b0e922e](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/b0e922eace463872a66db70aea121c50304c7f2d))
+* track connection before registering with DNS watcher ([#851](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/851)) ([59efd0b](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/59efd0b5a7aab169a0e39ad3284d5acd8a315efc))
+* update dependencies to latest ([#857](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/857)) ([d3aed1f](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/d3aed1f65c0d59b94686e8febea243b78588da41))
+
 ## [1.20.0](https://github.com/GoogleCloudPlatform/alloydb-go-connector/compare/v1.19.3...v1.20.0) (2026-11-12)
 
 
