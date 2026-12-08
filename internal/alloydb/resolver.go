@@ -161,6 +161,28 @@ func (a Allowlist) Allows(u InstanceURI) bool {
 	})
 }
 
+// hasProjectNumber reports whether any target names its project by number.
+func (a Allowlist) hasProjectNumber() bool {
+	return slices.ContainsFunc(a.targets, func(t allowedTarget) bool {
+		return isProjectNumber(t.project)
+	})
+}
+
+// isProjectNumber reports whether project is a project number rather than a
+// project ID. Project IDs must start with a letter, so an all-digit project
+// is a number.
+func isProjectNumber(project string) bool {
+	if project == "" {
+		return false
+	}
+	for _, r := range project {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // NewDNSResolver returns an InstanceResolver that accepts an instance URI or
 // resolves a DNS name (e.g. an AlloyDB write endpoint) whose TXT record holds
 // an instance URI. A DNS name must resolve to an instance that allowed
@@ -197,10 +219,17 @@ func (d dnsResolver) Resolve(ctx context.Context, name string) (DialTarget, erro
 		return DialTarget{}, err
 	}
 	if !d.allowed.Allows(u) {
-		return DialTarget{}, errtype.NewConfigError(
-			fmt.Sprintf("TXT record for %q points to %s, which is not an allowed target", name, u.URI()),
-			name,
-		)
+		msg := fmt.Sprintf("TXT record for %q points to %s, which is not an allowed target", name, u.URI())
+		// AlloyDB write endpoint TXT records name the project by number, while
+		// users often write the project ID. Matching is exact, so point out
+		// the likely mismatch.
+		if isProjectNumber(u.project) && !d.allowed.hasProjectNumber() {
+			msg += fmt.Sprintf(
+				"; the record names the project by number, so allowed targets must too (e.g. projects/%s) rather than by project ID",
+				u.project,
+			)
+		}
+		return DialTarget{}, errtype.NewConfigError(msg, name)
 	}
 	return DialTarget{URI: u, DomainName: normalizeDomain(name)}, nil
 }

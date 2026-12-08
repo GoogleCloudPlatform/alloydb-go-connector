@@ -589,6 +589,10 @@ func WithOptOutOfBuiltInTelemetry() Option {
 //   - a project URI, allowing any instance in the project:
 //     projects/<PROJECT>
 //
+// AlloyDB write endpoint TXT records name the project by its number (e.g.
+// projects/123456789/...), not its ID. Targets are compared exactly, so they
+// must also use the project number.
+//
 // When the TXT record of a DNS name points to an instance that no target
 // allows, Dial returns an error, and the periodic check of the record (see
 // WithFailoverPeriod) leaves existing connections open. NewDialer returns an

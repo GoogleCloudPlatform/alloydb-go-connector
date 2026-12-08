@@ -301,6 +301,12 @@ projects/PROJECT/locations/REGION/clusters/CLUSTER
 projects/PROJECT
 ```
 
+AlloyDB write endpoint TXT records name the project by its **number** (for
+example, `projects/123456789/...`), not its ID. Targets are compared exactly, so
+they must also use the project number. Find it with
+`gcloud projects describe PROJECT_ID --format='value(projectNumber)'`, or check
+the record directly with `dig +short TXT <write-endpoint>` from within the VPC.
+
 When the TXT record points to an instance outside the allowed targets, `Dial`
 returns an error. Instance URIs passed directly to `Dial` are not restricted.
 
@@ -313,7 +319,7 @@ reconnect to the new primary.
 
 ```go
 cleanup, err := postgres.RegisterDriver("alloydb",
-    alloydbconn.WithDNSAllowedTargets("projects/my-project/locations/us-central1/clusters/my-cluster"),
+    alloydbconn.WithDNSAllowedTargets("projects/123456789/locations/us-central1/clusters/my-cluster"),
 )
 // Pass the write endpoint DNS name as the host in the DSN:
 // "host=my-endpoint.global.alloydb-psa.goog user=... password=... dbname=... sslmode=disable"
@@ -323,7 +329,7 @@ cleanup, err := postgres.RegisterDriver("alloydb",
 
 ```go
 d, err := alloydbconn.NewDialer(ctx,
-    alloydbconn.WithDNSAllowedTargets("projects/my-project/locations/us-central1/clusters/my-cluster"),
+    alloydbconn.WithDNSAllowedTargets("projects/123456789/locations/us-central1/clusters/my-cluster"),
 )
 // ...
 config.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {

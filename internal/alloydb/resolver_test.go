@@ -17,6 +17,7 @@ package alloydb
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"cloud.google.com/go/alloydbconn/errtype"
@@ -402,5 +403,69 @@ func TestDNSResolver(t *testing.T) {
 				t.Errorf("want *errtype.RefreshError, got %T: %v", err, err)
 			}
 		})
+	}
+}
+
+func TestDNSResolverProjectNumberHint(t *testing.T) {
+	ctx := context.Background()
+	const numberURI = "projects/123456789/locations/us-central1/clusters/my-cluster/instances/my-inst"
+	const hint = "names the project by number"
+
+	tcs := []struct {
+		desc     string
+		targets  []string
+		record   string
+		wantHint bool
+	}{
+		{
+			desc:     "record uses number, targets use project ID",
+			targets:  []string{"projects/my-proj"},
+			record:   numberURI,
+			wantHint: true,
+		},
+		{
+			desc:     "record uses number, a target uses a different number",
+			targets:  []string{"projects/my-proj", "projects/987654321"},
+			record:   numberURI,
+			wantHint: false,
+		},
+		{
+			desc:     "record uses project ID",
+			targets:  []string{"projects/my-proj"},
+			record:   "projects/other-proj/locations/us-central1/clusters/my-cluster/instances/my-inst",
+			wantHint: false,
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			a, err := NewAllowlist(tc.targets)
+			if err != nil {
+				t.Fatalf("NewAllowlist(%q): %v", tc.targets, err)
+			}
+			f := &fakeNetResolver{records: []string{tc.record}}
+			_, err = NewDNSResolver(f, a).Resolve(ctx, testEndpoint)
+			var cfgErr *errtype.ConfigError
+			if !errors.As(err, &cfgErr) {
+				t.Fatalf("want *errtype.ConfigError, got %T: %v", err, err)
+			}
+			if got := strings.Contains(err.Error(), hint); got != tc.wantHint {
+				t.Errorf("error %q contains hint = %v, want %v", err, got, tc.wantHint)
+			}
+		})
+	}
+}
+
+func TestIsProjectNumber(t *testing.T) {
+	tcs := map[string]bool{
+		"123456789":          true,
+		"my-proj":            false,
+		"google.com:my-proj": false,
+		"proj123":            false,
+		"":                   false,
+	}
+	for in, want := range tcs {
+		if got := isProjectNumber(in); got != want {
+			t.Errorf("isProjectNumber(%q) = %v, want %v", in, got, want)
+		}
 	}
 }
