@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +45,11 @@ var (
 	// alloydbWriteEndpoint is the DNS name of a write endpoint configured on
 	// the AlloyDB cluster.
 	alloydbWriteEndpoint = os.Getenv("ALLOYDB_PSA_WRITE_ENDPOINT")
+	// alloydbWriteEndpointTarget is the allowed target (a project, cluster, or
+	// instance URI) that the write endpoint's TXT record must resolve to.
+	// Write endpoint TXT records name the project by number, so a project
+	// target must use the project number, e.g. projects/123456789.
+	alloydbWriteEndpointTarget = os.Getenv("ALLOYDB_PSA_WRITE_ENDPOINT_TARGET")
 	// Name of database user.
 	alloydbUser = os.Getenv("ALLOYDB_USER")
 	// Name of database IAM user.
@@ -93,19 +97,12 @@ func requirePSCVars(t *testing.T) {
 
 func requireWriteEndpointVars(t *testing.T) {
 	t.Helper()
-	if alloydbWriteEndpoint == "" {
+	switch "" {
+	case alloydbWriteEndpoint:
 		t.Fatal("'ALLOYDB_PSA_WRITE_ENDPOINT' env var not set")
+	case alloydbWriteEndpointTarget:
+		t.Fatal("'ALLOYDB_PSA_WRITE_ENDPOINT_TARGET' env var not set")
 	}
-}
-
-// projectURI returns the project URI (projects/<PROJECT>) of instURI.
-func projectURI(t *testing.T, instURI string) string {
-	t.Helper()
-	parts := strings.Split(instURI, "/")
-	if len(parts) < 2 || parts[0] != "projects" {
-		t.Fatalf("invalid instance URI %q", instURI)
-	}
-	return "projects/" + parts[1]
 }
 
 func requireDirectAlloyDBVars(t *testing.T) {
@@ -575,8 +572,9 @@ func TestWriteEndpointReadWrite(t *testing.T) {
 		ctx, alloydbWriteEndpoint,
 		alloydbUser, alloydbPass, alloydbDB,
 		// The write endpoint may point to an instance in any cluster of
-		// the project, e.g. after a switchover to a secondary cluster.
-		alloydbconn.WithDNSAllowedTargets(projectURI(t, alloydbInstanceName)),
+		// the project, e.g. after a switchover to a secondary cluster, so
+		// the target is typically a project URI using the project number.
+		alloydbconn.WithDNSAllowedTargets(alloydbWriteEndpointTarget),
 		alloydbconn.WithOptOutOfBuiltInTelemetry(),
 		alloydbconn.WithUniverseDomain(alloydbUniverseDomain),
 	)
