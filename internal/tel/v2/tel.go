@@ -23,11 +23,10 @@ import (
 	"cloud.google.com/go/alloydbconn/debug"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/resource"
 
 	monitoring "cloud.google.com/go/monitoring/apiv3/v2"
-	cmexporter "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
@@ -40,9 +39,6 @@ const (
 	bytesSent         = "bytes_sent_count"
 	bytesReceived     = "bytes_received_count"
 	refreshCount      = "refresh_count"
-	// ResourceType is a special attribute that the exporter
-	// transforms into the MonitoredResource field.
-	ResourceType = "gcp.resource_type"
 	// ProjectID specifies the instance's parent project.
 	ProjectID = "project_id"
 	// Location specifies the instances region (aka location).
@@ -128,28 +124,6 @@ type MetricRecorder interface {
 // should always be 60s. This value is exposed as a var to faciliate testing.
 var DefaultExportInterval = 60 * time.Second
 
-// nonClosingExporter wraps the Cloud Monitoring exporter so that shutting it
-// down leaves its Cloud Monitoring client open.
-//
-// The Cloud Monitoring exporter closes its client in Shutdown. A
-// MetricRecorder's Shutdown shuts down its MeterProvider, which shuts down
-// the periodic reader, which shuts down the exporter. NewMetricRecorder also
-// shuts down the exporter when initialization fails. Every MetricRecorder of
-// a Dialer shares one client, so without this wrapper the first recorder to
-// shut down would close the client for all the others. Instead, the Dialer
-// closes the client in Dialer.Close after every recorder has flushed.
-type nonClosingExporter struct {
-	sdkmetric.Exporter
-}
-
-// Shutdown intentionally does not call Shutdown on the wrapped exporter,
-// because that would close the shared client. Nothing is lost by skipping
-// it: the periodic reader has already exported any pending metrics by the
-// time it shuts down the exporter.
-func (nonClosingExporter) Shutdown(ctx context.Context) error {
-	return ctx.Err()
-}
-
 // NewMetricRecorder creates a MetricRecorder. When the configuration is not
 // enabled, a null recorder is returned instead. The caller owns cl and must
 // close it after shutting down the MetricRecorder.
@@ -162,34 +136,7 @@ func NewMetricRecorder(ctx context.Context, l debug.ContextLogger, cl *monitorin
 		l.Debugf(ctx, "metric client is nil, disabling built-in metrics")
 		return NullMetricRecorder{}
 	}
-	eopts := []cmexporter.Option{
-		cmexporter.WithCreateServiceTimeSeries(),
-		cmexporter.WithProjectID(cfg.ProjectID),
-		cmexporter.WithMonitoringClient(cl),
-		cmexporter.WithMetricDescriptorTypeFormatter(func(m metricdata.Metrics) string {
-			return "alloydb.googleapis.com/client/connector/" + m.Name
-		}),
-		cmexporter.WithMonitoredResourceDescription(monitoredResource, []string{
-			ProjectID, Location, Cluster, Instance, ClientID,
-		}),
-		// Don't add any resource attributes to metrics as metric labels.
-		cmexporter.WithFilteredResourceAttributes(cmexporter.NoAttributes),
-	}
-	cmExp, err := cmexporter.New(eopts...)
-	if err != nil {
-		l.Debugf(ctx, "built-in metrics exporter failed to initialize: %v", err)
-		return NullMetricRecorder{}
-	}
-	exp := nonClosingExporter{cmExp}
-
-	res := resource.NewWithAttributes(monitoredResource,
-		attribute.String(ResourceType, monitoredResource),
-		attribute.String(ProjectID, cfg.ProjectID),
-		attribute.String(Location, cfg.Location),
-		attribute.String(Cluster, cfg.Cluster),
-		attribute.String(Instance, cfg.Instance),
-		attribute.String(ClientID, cfg.ClientID),
-	)
+	exp := newExporter(cl, cfg)
 	p := sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(
 			exp,
@@ -197,48 +144,53 @@ func NewMetricRecorder(ctx context.Context, l debug.ContextLogger, cl *monitorin
 			// the value anyway to be defensive.
 			sdkmetric.WithInterval(DefaultExportInterval),
 		)),
-		sdkmetric.WithResource(res),
+		// The exporter sets the monitored resource of each time series
+		// itself, so skip detecting a resource (e.g. from the
+		// OTEL_RESOURCE_ATTRIBUTES environment variable).
+		sdkmetric.WithResource(resource.Empty()),
+		// Exemplars would attach the caller's trace and span IDs to the
+		// built-in metrics.
+		sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter),
 	)
 	m := p.Meter(meterName, metric.WithInstrumentationVersion(cfg.Version))
 
 	mDialCount, err := m.Int64Counter(dialCount)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize dial count metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	mDialLatency, err := m.Float64Histogram(dialLatency)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize dial latency metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	mOpenConns, err := m.Int64UpDownCounter(openConnections)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize open connections metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	mBytesTx, err := m.Int64Counter(bytesSent)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize bytes sent metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	mBytesRx, err := m.Int64Counter(bytesReceived)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize bytes received metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	mRefreshCount, err := m.Int64Counter(refreshCount)
 	if err != nil {
-		_ = exp.Shutdown(ctx)
+		_ = p.Shutdown(ctx)
 		l.Debugf(ctx, "built-in metrics exporter failed to initialize refresh count metric: %v", err)
 		return NullMetricRecorder{}
 	}
 	return &metricRecorder{
-		exporter:      exp,
 		provider:      p,
 		dialerID:      cfg.ClientID,
 		mDialCount:    mDialCount,
@@ -272,7 +224,6 @@ func newConnTypeOpts() map[string]metric.MeasurementOption {
 
 // metricRecorder holds the various counters that track internal operations.
 type metricRecorder struct {
-	exporter      sdkmetric.Exporter
 	provider      *sdkmetric.MeterProvider
 	dialerID      string
 	mDialCount    metric.Int64Counter
