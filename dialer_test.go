@@ -522,8 +522,7 @@ func newDNSTestDialer(t *testing.T, inst mock.FakeAlloyDBInstance) *Dialer {
 	d, err := NewDialer(ctx,
 		WithTokenSource(stubTokenSource{}),
 		WithOptOutOfBuiltInTelemetry(),
-		WithDNSResolver(),
-		WithAllowedTargets(testAllowedTarget),
+		WithDNSAllowedTargets(testAllowedTarget),
 	)
 	if err != nil {
 		t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
@@ -567,8 +566,8 @@ func TestDialerCanConnectWithDNSName(t *testing.T) {
 	}
 }
 
-func TestDialerWithDNSResolverAcceptsInstanceURI(t *testing.T) {
-	// A Dialer configured with WithDNSResolver must still accept a plain
+func TestDialerWithDNSAllowedTargetsAcceptsInstanceURI(t *testing.T) {
+	// A Dialer configured with WithDNSAllowedTargets must still accept a plain
 	// instance URI and verify TLS against the instance IP rather than a DNS
 	// SAN.
 	inst := mock.NewFakeInstance(
@@ -621,8 +620,7 @@ func newSwitchoverTestDialer(t *testing.T, period time.Duration) (
 	d, err = NewDialer(ctx,
 		WithTokenSource(stubTokenSource{}),
 		WithOptOutOfBuiltInTelemetry(),
-		WithDNSResolver(),
-		WithAllowedTargets(testAllowedTarget),
+		WithDNSAllowedTargets(testAllowedTarget),
 		WithFailoverPeriod(period),
 	)
 	if err != nil {
@@ -876,7 +874,7 @@ func TestDialerDNSNameRequiresMatchingCertSAN(t *testing.T) {
 func TestDialerDNSNameErrors(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("DNS names are rejected without WithDNSResolver", func(t *testing.T) {
+	t.Run("DNS names are rejected without WithDNSAllowedTargets", func(t *testing.T) {
 		d, err := NewDialer(ctx, WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry())
 		if err != nil {
 			t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
@@ -893,8 +891,7 @@ func TestDialerDNSNameErrors(t *testing.T) {
 		d, err := NewDialer(ctx,
 			WithTokenSource(stubTokenSource{}),
 			WithOptOutOfBuiltInTelemetry(),
-			WithDNSResolver(),
-			WithAllowedTargets(testAllowedTarget),
+			WithDNSAllowedTargets(testAllowedTarget),
 		)
 		if err != nil {
 			t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
@@ -909,7 +906,7 @@ func TestDialerDNSNameErrors(t *testing.T) {
 	})
 }
 
-func TestWithDNSResolverSelectsResolver(t *testing.T) {
+func TestWithDNSAllowedTargetsSelectsResolver(t *testing.T) {
 	ctx := context.Background()
 	d, err := NewDialer(ctx, WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry())
 	if err != nil {
@@ -920,15 +917,32 @@ func TestWithDNSResolverSelectsResolver(t *testing.T) {
 		t.Errorf("default resolver = %T, want %T", d.resolver, want)
 	}
 
-	d2, err := NewDialer(ctx,
-		WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry(),
-		WithDNSResolver(), WithAllowedTargets(testAllowedTarget))
-	if err != nil {
-		t.Fatal(err)
+	want := newTestDNSResolver(t, net.DefaultResolver)
+	tcs := []struct {
+		desc string
+		opts []Option
+	}{
+		{
+			desc: "WithDNSAllowedTargets",
+			opts: []Option{WithDNSAllowedTargets(testAllowedTarget)},
+		},
+		{
+			desc: "deprecated WithDNSResolver and WithDNSAllowedTargets",
+			opts: []Option{WithDNSResolver(), WithDNSAllowedTargets(testAllowedTarget)}, //nolint:staticcheck // testing the deprecated option
+		},
 	}
-	defer d2.Close()
-	if want := newTestDNSResolver(t, net.DefaultResolver); !reflect.DeepEqual(d2.resolver, want) {
-		t.Errorf("WithDNSResolver() resolver = %v, want %v", d2.resolver, want)
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			opts := append([]Option{WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry()}, tc.opts...)
+			d2, err := NewDialer(ctx, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d2.Close()
+			if !reflect.DeepEqual(d2.resolver, want) {
+				t.Errorf("resolver = %v, want %v", d2.resolver, want)
+			}
+		})
 	}
 }
 

@@ -574,10 +574,9 @@ func TestWriteEndpointReadWrite(t *testing.T) {
 	pool, cleanup, err := connectPgx(
 		ctx, alloydbWriteEndpoint,
 		alloydbUser, alloydbPass, alloydbDB,
-		alloydbconn.WithDNSResolver(),
 		// The write endpoint may point to an instance in any cluster of
 		// the project, e.g. after a switchover to a secondary cluster.
-		alloydbconn.WithAllowedTargets(projectURI(t, alloydbInstanceName)),
+		alloydbconn.WithDNSAllowedTargets(projectURI(t, alloydbInstanceName)),
 		alloydbconn.WithOptOutOfBuiltInTelemetry(),
 		alloydbconn.WithUniverseDomain(alloydbUniverseDomain),
 	)
