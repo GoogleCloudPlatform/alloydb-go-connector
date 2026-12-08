@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -95,6 +96,16 @@ func requireWriteEndpointVars(t *testing.T) {
 	if alloydbWriteEndpoint == "" {
 		t.Fatal("'ALLOYDB_PSA_WRITE_ENDPOINT' env var not set")
 	}
+}
+
+// projectURI returns the project URI (projects/<PROJECT>) of instURI.
+func projectURI(t *testing.T, instURI string) string {
+	t.Helper()
+	parts := strings.Split(instURI, "/")
+	if len(parts) < 2 || parts[0] != "projects" {
+		t.Fatalf("invalid instance URI %q", instURI)
+	}
+	return "projects/" + parts[1]
 }
 
 func requireDirectAlloyDBVars(t *testing.T) {
@@ -564,6 +575,9 @@ func TestWriteEndpointReadWrite(t *testing.T) {
 		ctx, alloydbWriteEndpoint,
 		alloydbUser, alloydbPass, alloydbDB,
 		alloydbconn.WithDNSResolver(),
+		// The write endpoint may point to an instance in any cluster of
+		// the project, e.g. after a switchover to a secondary cluster.
+		alloydbconn.WithAllowedTargets(projectURI(t, alloydbInstanceName)),
 		alloydbconn.WithOptOutOfBuiltInTelemetry(),
 		alloydbconn.WithUniverseDomain(alloydbUniverseDomain),
 	)

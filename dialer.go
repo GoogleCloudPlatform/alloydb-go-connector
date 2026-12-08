@@ -272,7 +272,7 @@ func NewDialer(ctx context.Context, opts ...Option) (*Dialer, error) {
 	}
 	resolver := alloydb.NewURIResolver()
 	if cfg.useDNSResolver {
-		resolver = alloydb.NewDNSResolver(net.DefaultResolver)
+		resolver = alloydb.NewDNSResolver(net.DefaultResolver, cfg.allowlist)
 	}
 	d := &Dialer{
 		closed:                  make(chan struct{}),
@@ -376,8 +376,8 @@ func (d *Dialer) metricRecorder(ctx context.Context, inst alloydb.InstanceURI) t
 // projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>
 //
 // If the Dialer was created with WithDNSResolver, instance may also be a DNS
-// name (such as an AlloyDB write endpoint) whose TXT record holds an instance
-// URI.
+// name (such as an AlloyDB write endpoint) whose TXT record holds the URI of
+// an instance allowed by WithAllowedTargets.
 func (d *Dialer) Dial(ctx context.Context, instance string, opts ...DialOption) (conn net.Conn, err error) {
 	select {
 	case <-d.closed:

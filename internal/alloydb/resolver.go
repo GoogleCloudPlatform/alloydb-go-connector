@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/alloydbconn/errtype"
@@ -93,20 +94,94 @@ type NetResolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 }
 
+// allowedTargetRegex matches a project URI (projects/<PROJECT>), a cluster
+// URI (projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>), or an
+// instance URI. Like instURIRegex, it permits legacy "domain-scoped" projects
+// (e.g. "google.com:PROJECT").
+var allowedTargetRegex = regexp.MustCompile(
+	`^projects/([^/]+)(?:/locations/([^/:]+)/clusters/([^/:]+)(?:/instances/([^/:]+))?)?$`,
+)
+
+// allowedTarget is a project, cluster, or instance that a DNS name may
+// resolve to. Empty fields match any value.
+type allowedTarget struct {
+	project string
+	region  string
+	cluster string
+	name    string
+}
+
+// matches reports whether u is the target instance or belongs to the target
+// project or cluster.
+func (a allowedTarget) matches(u InstanceURI) bool {
+	if a.project != u.project {
+		return false
+	}
+	if a.cluster != "" && (a.region != u.region || a.cluster != u.cluster) {
+		return false
+	}
+	return a.name == "" || a.name == u.name
+}
+
+// Allowlist holds the projects, clusters, and instances that DNS names may
+// resolve to. The zero value allows no instances.
+type Allowlist struct {
+	targets []allowedTarget
+}
+
+// NewAllowlist parses targets, each of which is a project URI
+// (projects/<PROJECT>), a cluster URI
+// (projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>), or an instance
+// URI. It returns a ConfigError if a target is malformed.
+func NewAllowlist(targets []string) (Allowlist, error) {
+	a := Allowlist{targets: make([]allowedTarget, 0, len(targets))}
+	for _, t := range targets {
+		m := allowedTargetRegex.FindStringSubmatch(t)
+		if m == nil {
+			return Allowlist{}, errtype.NewConfigError(
+				"invalid allowed target, expected projects/<PROJECT>, projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>, or projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>",
+				t,
+			)
+		}
+		a.targets = append(a.targets, allowedTarget{
+			project: m[1],
+			region:  m[2],
+			cluster: m[3],
+			name:    m[4],
+		})
+	}
+	return a, nil
+}
+
+// Allows reports whether u is an allowed instance or belongs to an allowed
+// project or cluster.
+func (a Allowlist) Allows(u InstanceURI) bool {
+	return slices.ContainsFunc(a.targets, func(t allowedTarget) bool {
+		return t.matches(u)
+	})
+}
+
 // NewDNSResolver returns an InstanceResolver that accepts an instance URI or
 // resolves a DNS name (e.g. an AlloyDB write endpoint) whose TXT record holds
-// an instance URI.
-func NewDNSResolver(r NetResolver) InstanceResolver {
-	return dnsResolver{r: r}
+// an instance URI. A DNS name must resolve to an instance that allowed
+// allows; instance URIs are accepted as is.
+func NewDNSResolver(r NetResolver, allowed Allowlist) InstanceResolver {
+	return dnsResolver{r: r, allowed: allowed}
 }
 
 // dnsResolver resolves DNS names into instance URIs using TXT records.
 type dnsResolver struct {
 	r NetResolver
+	// allowed holds the instances that a DNS name may resolve to. It guards
+	// against a tampered or misconfigured TXT record redirecting connections
+	// to an unintended instance.
+	allowed Allowlist
 }
 
 // Resolve returns the instance for name. name may be an instance URI or a
-// valid domain name whose TXT record holds the instance URI.
+// valid domain name whose TXT record holds the URI of an allowed instance.
+// A TXT record holding the URI of an instance that is not allowed returns a
+// ConfigError.
 func (d dnsResolver) Resolve(ctx context.Context, name string) (DialTarget, error) {
 	if u, err := ParseInstURI(name); err == nil {
 		return DialTarget{URI: u}, nil
@@ -120,6 +195,12 @@ func (d dnsResolver) Resolve(ctx context.Context, name string) (DialTarget, erro
 	u, err := d.queryTXT(ctx, name)
 	if err != nil {
 		return DialTarget{}, err
+	}
+	if !d.allowed.Allows(u) {
+		return DialTarget{}, errtype.NewConfigError(
+			fmt.Sprintf("TXT record for %q points to %s, which is not an allowed target", name, u.URI()),
+			name,
+		)
 	}
 	return DialTarget{URI: u, DomainName: normalizeDomain(name)}, nil
 }

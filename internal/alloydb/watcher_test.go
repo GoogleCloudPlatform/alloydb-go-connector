@@ -227,7 +227,7 @@ func TestDNSWatcherUsesAbsoluteFQDNLookup(t *testing.T) {
 	// periodic checks must still query LookupTXT with a trailing dot (FQDN)
 	// to avoid ndots: 5 search-path expansion.
 	netRes := &fakeNetResolver{records: []string{testURI}}
-	w := NewDNSWatcher(testEndpoint, NewDNSResolver(netRes), nullLogger{}, time.Hour)
+	w := NewDNSWatcher(testEndpoint, NewDNSResolver(netRes, testAllowlist(t)), nullLogger{}, time.Hour)
 	t.Cleanup(w.Stop)
 
 	w.Add(&fakeConn{}, mustParse(t, testURI))
