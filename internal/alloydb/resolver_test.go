@@ -28,13 +28,15 @@ const (
 )
 
 type fakeNetResolver struct {
-	records []string
-	err     error
-	calls   int
+	records   []string
+	err       error
+	calls     int
+	lastQuery string
 }
 
-func (f *fakeNetResolver) LookupTXT(_ context.Context, _ string) ([]string, error) {
+func (f *fakeNetResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
 	f.calls++
+	f.lastQuery = name
 	return f.records, f.err
 }
 
@@ -138,6 +140,9 @@ func TestDNSResolver(t *testing.T) {
 		if got != want {
 			t.Errorf("Resolve() = %+v, want %+v", got, want)
 		}
+		if f.lastQuery != testEndpoint+"." {
+			t.Errorf("LookupTXT query = %q, want absolute FQDN %q", f.lastQuery, testEndpoint+".")
+		}
 	})
 
 	t.Run("whitespace around the record is trimmed", func(t *testing.T) {
@@ -154,13 +159,22 @@ func TestDNSResolver(t *testing.T) {
 	t.Run("domain name is normalized (case, trailing dot)", func(t *testing.T) {
 		f := &fakeNetResolver{records: []string{testURI}}
 		r := NewDNSResolver(f)
-		for _, name := range []string{testEndpoint + ".", "MY-ENDPOINT.Global.AlloyDB-PSA.goog"} {
-			got, err := r.Resolve(ctx, name)
+		for _, tc := range []struct {
+			name      string
+			wantQuery string
+		}{
+			{name: testEndpoint + ".", wantQuery: testEndpoint + "."},
+			{name: "MY-ENDPOINT.Global.AlloyDB-PSA.goog", wantQuery: "MY-ENDPOINT.Global.AlloyDB-PSA.goog."},
+		} {
+			got, err := r.Resolve(ctx, tc.name)
 			if err != nil {
-				t.Fatalf("Resolve(%q) unexpected error: %v", name, err)
+				t.Fatalf("Resolve(%q) unexpected error: %v", tc.name, err)
 			}
 			if got != want {
-				t.Errorf("Resolve(%q) = %+v, want %+v", name, got, want)
+				t.Errorf("Resolve(%q) = %+v, want %+v", tc.name, got, want)
+			}
+			if f.lastQuery != tc.wantQuery {
+				t.Errorf("Resolve(%q) LookupTXT query = %q, want %q", tc.name, f.lastQuery, tc.wantQuery)
 			}
 		}
 	})

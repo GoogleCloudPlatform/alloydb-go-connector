@@ -221,3 +221,22 @@ func TestDNSWatcherStopCancelsCheck(t *testing.T) {
 		t.Error("expected Stop to leave connections open")
 	}
 }
+
+func TestDNSWatcherUsesAbsoluteFQDNLookup(t *testing.T) {
+	// DNSWatcher stores normalized domain names without a trailing dot, so
+	// periodic checks must still query LookupTXT with a trailing dot (FQDN)
+	// to avoid ndots: 5 search-path expansion.
+	netRes := &fakeNetResolver{records: []string{testURI}}
+	w := NewDNSWatcher(testEndpoint, NewDNSResolver(netRes), nullLogger{}, time.Hour)
+	t.Cleanup(w.Stop)
+
+	w.Add(&fakeConn{}, mustParse(t, testURI))
+	w.check(context.Background())
+
+	if netRes.calls != 1 {
+		t.Fatalf("LookupTXT calls = %d, want 1", netRes.calls)
+	}
+	if netRes.lastQuery != testEndpoint+"." {
+		t.Errorf("DNSWatcher LookupTXT query = %q, want absolute FQDN %q", netRes.lastQuery, testEndpoint+".")
+	}
+}
