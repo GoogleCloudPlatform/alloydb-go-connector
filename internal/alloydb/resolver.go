@@ -141,7 +141,14 @@ func normalizeDomain(dn string) string {
 //   - zero or multiple records, or a record that is not a valid instance URI,
 //     returns a ConfigError (non-transient)
 func (d dnsResolver) queryTXT(ctx context.Context, domainName string) (InstanceURI, error) {
-	records, err := d.r.LookupTXT(ctx, domainName)
+	// Canonicalize to an absolute FQDN (trailing dot) so DNS resolvers
+	// (e.g. Kubernetes ndots: 5) never append /etc/resolv.conf search
+	// domains to write-endpoint TXT lookups.
+	fqdn := domainName
+	if !strings.HasSuffix(fqdn, ".") {
+		fqdn += "."
+	}
+	records, err := d.r.LookupTXT(ctx, fqdn)
 	if err != nil {
 		return InstanceURI{}, errtype.NewRefreshError(
 			fmt.Sprintf("failed to look up TXT record for %q", domainName),
