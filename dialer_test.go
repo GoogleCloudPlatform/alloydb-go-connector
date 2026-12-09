@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -33,11 +34,13 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/alloydb/connectors/apiv1alpha/connectorspb"
 	"cloud.google.com/go/alloydbconn/errtype"
 	"cloud.google.com/go/alloydbconn/internal/alloydb"
 	"cloud.google.com/go/alloydbconn/internal/mock"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/option"
+	"google.golang.org/protobuf/proto"
 
 	alloydbadmin "cloud.google.com/go/alloydb/apiv1alpha"
 	telv2 "cloud.google.com/go/alloydbconn/internal/tel/v2"
@@ -1601,5 +1604,129 @@ func TestDialerCloseClosesMetricClient(t *testing.T) {
 	// Closing an already closed client returns an error.
 	if err := d.mClient.Close(); err == nil {
 		t.Fatal("expected the metric client to be closed")
+	}
+}
+
+// wireFrame encodes a metadata exchange message with a 4-byte big-endian
+// length header followed by body. size is passed separately so tests can craft
+// frames with zero, oversized, or mismatched length headers.
+func wireFrame(size uint32, body []byte) []byte {
+	out := make([]byte, 4+len(body))
+	binary.BigEndian.PutUint32(out[:4], size)
+	copy(out[4:], body)
+	return out
+}
+
+func TestMetadataExchangeResponse(t *testing.T) {
+	d, err := NewDialer(
+		context.Background(),
+		WithTokenSource(stubTokenSource{}),
+		WithOptOutOfBuiltInTelemetry(),
+	)
+	if err != nil {
+		t.Fatalf("NewDialer() = %v", err)
+	}
+	defer d.Close()
+
+	okBytes, err := proto.Marshal(&connectorspb.MetadataExchangeResponse{
+		ResponseCode: connectorspb.MetadataExchangeResponse_OK,
+	})
+	if err != nil {
+		t.Fatalf("proto.Marshal() = %v", err)
+	}
+
+	// Pad Error so the marshaled response is exactly maxMessageSize bytes.
+	// Subtract 16 first so the protobuf varint length stays 2 bytes (< 16384).
+	sampleLen := maxMessageSize - 16
+	overhead := proto.Size(&connectorspb.MetadataExchangeResponse{
+		ResponseCode: connectorspb.MetadataExchangeResponse_OK,
+		Error:        strings.Repeat("a", sampleLen),
+	}) - sampleLen
+	maxBytes, err := proto.Marshal(&connectorspb.MetadataExchangeResponse{
+		ResponseCode: connectorspb.MetadataExchangeResponse_OK,
+		Error:        strings.Repeat("a", maxMessageSize-overhead),
+	})
+	if err != nil || len(maxBytes) != maxMessageSize {
+		t.Fatalf("proto.Marshal() len = %d, err = %v; want %d", len(maxBytes), err, maxMessageSize)
+	}
+
+	tcs := []struct {
+		desc       string
+		payload    []byte
+		byteByByte bool
+		wantErr    error
+	}{
+		{
+			desc:    "valid maxMessageSize response",
+			payload: wireFrame(uint32(len(maxBytes)), maxBytes),
+		},
+		{
+			desc:       "short reads one byte at a time",
+			payload:    wireFrame(uint32(len(okBytes)), okBytes),
+			byteByByte: true,
+		},
+		{
+			desc:    "oversized response",
+			payload: wireFrame(maxMessageSize+1, nil),
+			wantErr: errOversizedMetadataExchangeResponse,
+		},
+		{
+			desc:    "empty response",
+			payload: wireFrame(0, nil),
+			wantErr: errEmptyMetadataExchangeResponse,
+		},
+		{
+			desc:    "truncated header",
+			payload: []byte{0x00, 0x01},
+			wantErr: io.ErrUnexpectedEOF,
+		},
+		{
+			desc:    "truncated body",
+			payload: wireFrame(16, []byte{0x08, 0x01}),
+			wantErr: io.ErrUnexpectedEOF,
+		},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer clientConn.Close()
+
+			errCh := make(chan error, 1)
+			go func() {
+				defer close(errCh)
+				defer serverConn.Close()
+				var reqLenBuf [4]byte
+				if _, err := io.ReadFull(serverConn, reqLenBuf[:]); err != nil {
+					errCh <- err
+					return
+				}
+				reqBody := make([]byte, binary.BigEndian.Uint32(reqLenBuf[:]))
+				if _, err := io.ReadFull(serverConn, reqBody); err != nil {
+					errCh <- err
+					return
+				}
+				if tc.byteByByte {
+					for i := range tc.payload {
+						if _, err := serverConn.Write(tc.payload[i : i+1]); err != nil {
+							errCh <- err
+							return
+						}
+					}
+					errCh <- nil
+					return
+				}
+				_, err := serverConn.Write(tc.payload)
+				errCh <- err
+			}()
+
+			err := d.metadataExchange(context.Background(), clientConn, true, testInstanceURI)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("metadataExchange() error = %v, want %v", err, tc.wantErr)
+			}
+			if srvErr := <-errCh; srvErr != nil {
+				t.Fatalf("mock server error: %v", srvErr)
+			}
+		})
 	}
 }

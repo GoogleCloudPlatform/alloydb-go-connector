@@ -365,17 +365,16 @@ func WithDefaultDialOptions(opts ...DialOption) Option {
 	}
 }
 
-// WithTokenSource returns an Option that specifies an OAuth2 token source
-// to be used as the basis for authentication.
-
 // WithTokenSource returns an Option that specifies an OAuth2 token source to be
 // used as the basis for authentication.
 //
-// When Auth IAM AuthN is enabled, use WithIAMAuthNTokenSources or WithIAMAuthNCredentials to set the token
-// source for login tokens separately from the API client token source.
+// Metadata exchange sends an OAuth2 token on all dials (not only IAM AuthN
+// dials). Use WithIAMAuthNTokenSource or WithIAMAuthNCredentials to set the
+// login token source separately from the API client token source.
 //
-// You may only use one of the following options:
-// WithIAMAuthNCredentials, WithIAMAuthNTokenSources, WithCredentials, WithTokenSource
+// You may only use one of WithCredentials, WithCredentialsFile,
+// WithCredentialsJSON, or WithTokenSource, and at most one of
+// WithIAMAuthNCredentials or WithIAMAuthNTokenSource.
 func WithTokenSource(s oauth2.TokenSource) Option {
 	return func(d *dialerConfig) {
 		tp := oauth2adapt.TokenProviderFromTokenSource(s)
