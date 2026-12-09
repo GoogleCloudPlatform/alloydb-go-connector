@@ -143,8 +143,7 @@ func NewMetricRecorder(ctx context.Context, l debug.ContextLogger, cl *monitorin
 			// the value anyway to be defensive.
 			sdkmetric.WithInterval(DefaultExportInterval),
 		)),
-		// Exemplars would attach the caller's trace and span IDs to the
-		// built-in metrics.
+		// The exporter never writes exemplars, so don't collect them.
 		sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter),
 	)
 	m := p.Meter(meterName, metric.WithInstrumentationVersion(cfg.Version))
