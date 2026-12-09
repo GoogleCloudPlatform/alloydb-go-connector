@@ -117,6 +117,10 @@ func TestParseInstURI(t *testing.T) {
 			if gotURI := got.URI(); gotURI != tc.in {
 				t.Fatalf("URI() want = %q, got = %q", tc.in, gotURI)
 			}
+			wantClusterURI := "projects/" + tc.want.project + "/locations/" + tc.want.region + "/clusters/" + tc.want.cluster
+			if gotClusterURI := got.ClusterURI(); gotClusterURI != wantClusterURI {
+				t.Fatalf("ClusterURI() want = %q, got = %q", wantClusterURI, gotClusterURI)
+			}
 		})
 	}
 }

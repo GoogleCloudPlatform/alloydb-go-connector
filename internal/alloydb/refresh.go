@@ -23,7 +23,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -62,13 +61,7 @@ func fetchInstanceInfo(
 	ctx, end = tel.StartSpan(ctx, "cloud.google.com/go/alloydbconn/internal.FetchMetadata")
 	defer func() { end(err) }()
 	req := &alloydbpb.GetConnectionInfoRequest{
-		Parent: fmt.Sprintf(
-			"projects/%s/locations/%s/clusters/%s/instances/%s",
-			url.PathEscape(inst.project),
-			url.PathEscape(inst.region),
-			url.PathEscape(inst.cluster),
-			url.PathEscape(inst.name),
-		),
+		Parent: inst.URI(),
 	}
 	resp, err := cl.GetConnectionInfo(ctx, req)
 	if err != nil {
@@ -143,12 +136,7 @@ func fetchClientCertificate(
 		return nil, err
 	}
 	req := &alloydbpb.GenerateClientCertificateRequest{
-		Parent: fmt.Sprintf(
-			"projects/%s/locations/%s/clusters/%s",
-			url.PathEscape(inst.project),
-			url.PathEscape(inst.region),
-			url.PathEscape(inst.cluster),
-		),
+		Parent:              inst.ClusterURI(),
 		PublicKey:           buf.String(),
 		CertDuration:        durationpb.New(time.Second * 3600),
 		UseMetadataExchange: !disableMetadataExchange,

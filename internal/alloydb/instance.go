@@ -97,6 +97,16 @@ func (i *InstanceURI) URI() string {
 	)
 }
 
+// ClusterURI returns the full URI specifying the instance's cluster.
+func (i *InstanceURI) ClusterURI() string {
+	return fmt.Sprintf(
+		"projects/%s/locations/%s/clusters/%s",
+		url.PathEscape(i.project),
+		url.PathEscape(i.region),
+		url.PathEscape(i.cluster),
+	)
+}
+
 // String returns a short-hand representation of an instance URI.
 func (i *InstanceURI) String() string {
 	return fmt.Sprintf("%s.%s.%s.%s", i.project, i.region, i.cluster, i.name)
