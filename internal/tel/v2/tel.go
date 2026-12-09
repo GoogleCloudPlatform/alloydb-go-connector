@@ -24,7 +24,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/sdk/metric/exemplar"
-	"go.opentelemetry.io/otel/sdk/resource"
 
 	monitoring "cloud.google.com/go/monitoring/apiv3/v2"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -144,11 +143,6 @@ func NewMetricRecorder(ctx context.Context, l debug.ContextLogger, cl *monitorin
 			// the value anyway to be defensive.
 			sdkmetric.WithInterval(DefaultExportInterval),
 		)),
-		// The exporter ignores the SDK resource and sets the monitored
-		// resource of each time series itself, so start from an empty
-		// resource. The SDK still merges in attributes from the environment
-		// (e.g. OTEL_RESOURCE_ATTRIBUTES), but they have no effect.
-		sdkmetric.WithResource(resource.Empty()),
 		// Exemplars would attach the caller's trace and span IDs to the
 		// built-in metrics.
 		sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter),
