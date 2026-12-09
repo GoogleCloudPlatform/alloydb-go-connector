@@ -543,6 +543,17 @@ func TestDialerCanConnectWithDNSName(t *testing.T) {
 	if n := len(d.cache); n != 1 {
 		t.Errorf("len(d.cache) = %d, want 1", n)
 	}
+
+	// Trailing-dot and non-trailing-dot spellings are watched separately so
+	// periodic failover checks preserve absolute vs. relative DNS lookups.
+	d.domainsMu.Lock()
+	defer d.domainsMu.Unlock()
+	if _, ok := d.domains[testWriteEndpoint]; !ok {
+		t.Errorf("expected watcher for %q", testWriteEndpoint)
+	}
+	if _, ok := d.domains[testWriteEndpoint+"."]; !ok {
+		t.Errorf("expected watcher for %q", testWriteEndpoint+".")
+	}
 }
 
 func TestDialerWithDNSResolverAcceptsInstanceURI(t *testing.T) {

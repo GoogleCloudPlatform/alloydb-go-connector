@@ -41,9 +41,10 @@ func IsValidDomain(dn string) bool {
 type DialTarget struct {
 	// URI identifies the AlloyDB instance.
 	URI InstanceURI
-	// DomainName is the normalized DNS name (lowercase, no trailing dot) that
-	// resolved to URI, e.g. a write endpoint. It is empty when the caller
-	// passed an instance URI.
+	// DomainName is the lowercased DNS name that resolved to URI, e.g. a write
+	// endpoint, preserving any trailing dot configured by the caller so that
+	// periodic failover checks honor absolute vs. relative DNS resolution.
+	// It is empty when the caller passed an instance URI.
 	DomainName string
 }
 
@@ -124,10 +125,12 @@ func (d dnsResolver) Resolve(ctx context.Context, name string) (DialTarget, erro
 	return DialTarget{URI: u, DomainName: normalizeDomain(name)}, nil
 }
 
-// normalizeDomain lowercases dn and strips a trailing dot, so that equivalent
-// spellings of a DNS name map to the same cache entry and TLS server name.
+// normalizeDomain lowercases dn while preserving any trailing dot, so that
+// case-equivalent spellings share a watcher while preserving absolute vs.
+// relative DNS lookup semantics. Trailing dots are stripped only for TLS
+// server name / SAN verification.
 func normalizeDomain(dn string) string {
-	return strings.ToLower(strings.TrimSuffix(dn, "."))
+	return strings.ToLower(dn)
 }
 
 // queryTXT looks up the TXT record for domainName and returns the instance
@@ -141,14 +144,7 @@ func normalizeDomain(dn string) string {
 //   - zero or multiple records, or a record that is not a valid instance URI,
 //     returns a ConfigError (non-transient)
 func (d dnsResolver) queryTXT(ctx context.Context, domainName string) (InstanceURI, error) {
-	// Canonicalize to an absolute FQDN (trailing dot) so DNS resolvers
-	// (e.g. Kubernetes ndots: 5) never append /etc/resolv.conf search
-	// domains to write-endpoint TXT lookups.
-	fqdn := domainName
-	if !strings.HasSuffix(fqdn, ".") {
-		fqdn += "."
-	}
-	records, err := d.r.LookupTXT(ctx, fqdn)
+	records, err := d.r.LookupTXT(ctx, domainName)
 	if err != nil {
 		return InstanceURI{}, errtype.NewRefreshError(
 			fmt.Sprintf("failed to look up TXT record for %q", domainName),

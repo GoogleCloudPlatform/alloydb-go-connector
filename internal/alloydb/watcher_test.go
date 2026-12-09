@@ -222,21 +222,31 @@ func TestDNSWatcherStopCancelsCheck(t *testing.T) {
 	}
 }
 
-func TestDNSWatcherUsesAbsoluteFQDNLookup(t *testing.T) {
-	// DNSWatcher stores normalized domain names without a trailing dot, so
-	// periodic checks must still query LookupTXT with a trailing dot (FQDN)
-	// to avoid ndots: 5 search-path expansion.
-	netRes := &fakeNetResolver{records: []string{testURI}}
-	w := NewDNSWatcher(testEndpoint, NewDNSResolver(netRes), nullLogger{}, time.Hour)
-	t.Cleanup(w.Stop)
+func TestDNSWatcherPreservesTrailingDot(t *testing.T) {
+	// Periodic DNSWatcher checks must honor the caller's trailing-dot choice:
+	// an absolute FQDN (with trailing '.') stays absolute (no search domains),
+	// while a name without a trailing '.' is not forced to have one.
+	for _, tc := range []struct {
+		desc      string
+		watchName string
+	}{
+		{desc: "with trailing dot", watchName: testEndpoint + "."},
+		{desc: "without trailing dot", watchName: testEndpoint},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			netRes := &fakeNetResolver{records: []string{testURI}}
+			w := NewDNSWatcher(tc.watchName, NewDNSResolver(netRes), nullLogger{}, time.Hour)
+			t.Cleanup(w.Stop)
 
-	w.Add(&fakeConn{}, mustParse(t, testURI))
-	w.check(context.Background())
+			w.Add(&fakeConn{}, mustParse(t, testURI))
+			w.check(context.Background())
 
-	if netRes.calls != 1 {
-		t.Fatalf("LookupTXT calls = %d, want 1", netRes.calls)
-	}
-	if netRes.lastQuery != testEndpoint+"." {
-		t.Errorf("DNSWatcher LookupTXT query = %q, want absolute FQDN %q", netRes.lastQuery, testEndpoint+".")
+			if netRes.calls != 1 {
+				t.Fatalf("LookupTXT calls = %d, want 1", netRes.calls)
+			}
+			if netRes.lastQuery != tc.watchName {
+				t.Errorf("DNSWatcher LookupTXT query = %q, want %q", netRes.lastQuery, tc.watchName)
+			}
+		})
 	}
 }
