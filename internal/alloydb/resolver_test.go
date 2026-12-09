@@ -140,8 +140,8 @@ func TestDNSResolver(t *testing.T) {
 		if got != want {
 			t.Errorf("Resolve() = %+v, want %+v", got, want)
 		}
-		if f.lastQuery != testEndpoint+"." {
-			t.Errorf("LookupTXT query = %q, want absolute FQDN %q", f.lastQuery, testEndpoint+".")
+		if f.lastQuery != testEndpoint {
+			t.Errorf("LookupTXT query = %q, want %q", f.lastQuery, testEndpoint)
 		}
 	})
 
@@ -156,22 +156,37 @@ func TestDNSResolver(t *testing.T) {
 		}
 	})
 
-	t.Run("domain name is normalized (case, trailing dot)", func(t *testing.T) {
+	t.Run("domain name normalizes case and preserves trailing dot", func(t *testing.T) {
 		f := &fakeNetResolver{records: []string{testURI}}
 		r := NewDNSResolver(f)
 		for _, tc := range []struct {
-			name      string
-			wantQuery string
+			name       string
+			wantQuery  string
+			wantDomain string
 		}{
-			{name: testEndpoint + ".", wantQuery: testEndpoint + "."},
-			{name: "MY-ENDPOINT.Global.AlloyDB-PSA.goog", wantQuery: "MY-ENDPOINT.Global.AlloyDB-PSA.goog."},
+			{
+				name:       testEndpoint + ".",
+				wantQuery:  testEndpoint + ".",
+				wantDomain: testEndpoint + ".",
+			},
+			{
+				name:       "MY-ENDPOINT.Global.AlloyDB-PSA.goog.",
+				wantQuery:  "MY-ENDPOINT.Global.AlloyDB-PSA.goog.",
+				wantDomain: testEndpoint + ".",
+			},
+			{
+				name:       "MY-ENDPOINT.Global.AlloyDB-PSA.goog",
+				wantQuery:  "MY-ENDPOINT.Global.AlloyDB-PSA.goog",
+				wantDomain: testEndpoint,
+			},
 		} {
 			got, err := r.Resolve(ctx, tc.name)
 			if err != nil {
 				t.Fatalf("Resolve(%q) unexpected error: %v", tc.name, err)
 			}
-			if got != want {
-				t.Errorf("Resolve(%q) = %+v, want %+v", tc.name, got, want)
+			wantTarget := DialTarget{URI: mustParse(t, testURI), DomainName: tc.wantDomain}
+			if got != wantTarget {
+				t.Errorf("Resolve(%q) = %+v, want %+v", tc.name, got, wantTarget)
 			}
 			if f.lastQuery != tc.wantQuery {
 				t.Errorf("Resolve(%q) LookupTXT query = %q, want %q", tc.name, f.lastQuery, tc.wantQuery)

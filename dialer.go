@@ -539,7 +539,7 @@ func (d *Dialer) Dial(ctx context.Context, instance string, opts ...DialOption) 
 	// against it instead.
 	serverName := addr
 	if target.HasDomainName() {
-		serverName = target.DomainName
+		serverName = strings.TrimSuffix(target.DomainName, ".")
 	}
 	c := &tls.Config{
 		Certificates: []tls.Certificate{ci.ClientCert},
