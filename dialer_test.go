@@ -28,6 +28,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -480,6 +481,23 @@ func (f *fakeNetResolver) set(err error, records ...string) {
 	f.records, f.err = records, err
 }
 
+// testAllowedTarget allows the instances of the fake Admin API.
+const testAllowedTarget = "projects/my-project"
+
+// newTestDNSResolver returns a DNS resolver that looks up TXT records with r
+// and allows the given targets, or testAllowedTarget if none are given.
+func newTestDNSResolver(t *testing.T, r alloydb.NetResolver, targets ...string) alloydb.InstanceResolver {
+	t.Helper()
+	if len(targets) == 0 {
+		targets = []string{testAllowedTarget}
+	}
+	a, err := alloydb.NewAllowlist(targets)
+	if err != nil {
+		t.Fatalf("NewAllowlist: %v", err)
+	}
+	return alloydb.NewDNSResolver(r, a)
+}
+
 // newDNSTestDialer creates a Dialer wired to a fake Admin API serving inst
 // and a fake DNS resolver whose TXT record points at inst.
 func newDNSTestDialer(t *testing.T, inst mock.FakeAlloyDBInstance) *Dialer {
@@ -504,13 +522,13 @@ func newDNSTestDialer(t *testing.T, inst mock.FakeAlloyDBInstance) *Dialer {
 	d, err := NewDialer(ctx,
 		WithTokenSource(stubTokenSource{}),
 		WithOptOutOfBuiltInTelemetry(),
-		WithDNSResolver(),
+		WithDNSAllowedTargets(testAllowedTarget),
 	)
 	if err != nil {
 		t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
 	}
 	d.client = c
-	d.resolver = alloydb.NewDNSResolver(&fakeNetResolver{records: []string{inst.String()}})
+	d.resolver = newTestDNSResolver(t, &fakeNetResolver{records: []string{inst.String()}})
 	t.Cleanup(func() { _ = d.Close() })
 	return d
 }
@@ -548,8 +566,8 @@ func TestDialerCanConnectWithDNSName(t *testing.T) {
 	}
 }
 
-func TestDialerWithDNSResolverAcceptsInstanceURI(t *testing.T) {
-	// A Dialer configured with WithDNSResolver must still accept a plain
+func TestDialerWithDNSAllowedTargetsAcceptsInstanceURI(t *testing.T) {
+	// A Dialer configured with WithDNSAllowedTargets must still accept a plain
 	// instance URI and verify TLS against the instance IP rather than a DNS
 	// SAN.
 	inst := mock.NewFakeInstance(
@@ -602,7 +620,7 @@ func newSwitchoverTestDialer(t *testing.T, period time.Duration) (
 	d, err = NewDialer(ctx,
 		WithTokenSource(stubTokenSource{}),
 		WithOptOutOfBuiltInTelemetry(),
-		WithDNSResolver(),
+		WithDNSAllowedTargets(testAllowedTarget),
 		WithFailoverPeriod(period),
 	)
 	if err != nil {
@@ -610,7 +628,7 @@ func newSwitchoverTestDialer(t *testing.T, period time.Duration) (
 	}
 	netRes = &fakeNetResolver{records: []string{inst1.String()}}
 	d.client = c
-	d.resolver = alloydb.NewDNSResolver(netRes)
+	d.resolver = newTestDNSResolver(t, netRes)
 	t.Cleanup(func() { _ = d.Close() })
 	return d, netRes, inst1, inst2
 }
@@ -625,7 +643,13 @@ func isClosedLocally(conn net.Conn) bool {
 // eventuallyClosed reports whether conn is closed on the client side within a
 // few seconds. Watchers close connections in the background.
 func eventuallyClosed(conn net.Conn) bool {
-	deadline := time.Now().Add(5 * time.Second)
+	return eventuallyClosedWithin(conn, 5*time.Second)
+}
+
+// eventuallyClosedWithin reports whether conn is closed on the client side
+// within d.
+func eventuallyClosedWithin(conn net.Conn, d time.Duration) bool {
+	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if isClosedLocally(conn) {
 			return true
@@ -723,7 +747,7 @@ func TestDialerConcurrentDNSFailoverDoesNotLeakTrackedConns(t *testing.T) {
 	// from d.conns rather than leaking it for the life of the Dialer.
 	ctx := context.Background()
 	d, _, inst1, inst2 := newSwitchoverTestDialer(t, time.Microsecond)
-	d.resolver = alloydb.NewDNSResolver(&splitDNSResolver{
+	d.resolver = newTestDNSResolver(t, &splitDNSResolver{
 		dialRecord:  inst1.String(),
 		watchRecord: inst2.String(),
 	})
@@ -775,6 +799,34 @@ func TestDialerConcurrentDNSFailoverDoesNotLeakTrackedConns(t *testing.T) {
 	}
 }
 
+func TestDialerDNSNameToDisallowedTargetErrors(t *testing.T) {
+	// When a DNS name's TXT record points to an instance outside the allowed
+	// targets, Dial must fail, and the watcher must neither follow the record
+	// nor close connections to the allowed instance.
+	ctx := context.Background()
+	d, netRes, inst1, inst2 := newSwitchoverTestDialer(t, time.Millisecond)
+	d.resolver = newTestDNSResolver(t, netRes,
+		"projects/my-project/locations/my-region-1/clusters/my-cluster-1")
+	stop := mock.StartServerProxy(t, inst1)
+	defer stop()
+
+	conn, err := d.Dial(ctx, testWriteEndpoint)
+	if err != nil {
+		t.Fatalf("expected Dial to inst1 to succeed, got: %v", err)
+	}
+	defer conn.Close()
+
+	netRes.set(nil, inst2.String())
+	_, err = d.Dial(ctx, testWriteEndpoint)
+	var cfgErr *errtype.ConfigError
+	if !errors.As(err, &cfgErr) {
+		t.Fatalf("want %T, got = %v", cfgErr, err)
+	}
+	if eventuallyClosedWithin(conn, 100*time.Millisecond) {
+		t.Error("expected connection to the allowed instance to stay open")
+	}
+}
+
 func TestDialerFailoverPeriodZeroDisablesWatching(t *testing.T) {
 	ctx := context.Background()
 	d, _, inst1, _ := newSwitchoverTestDialer(t, 0)
@@ -822,7 +874,7 @@ func TestDialerDNSNameRequiresMatchingCertSAN(t *testing.T) {
 func TestDialerDNSNameErrors(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("DNS names are rejected without WithDNSResolver", func(t *testing.T) {
+	t.Run("DNS names are rejected without WithDNSAllowedTargets", func(t *testing.T) {
 		d, err := NewDialer(ctx, WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry())
 		if err != nil {
 			t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
@@ -839,13 +891,13 @@ func TestDialerDNSNameErrors(t *testing.T) {
 		d, err := NewDialer(ctx,
 			WithTokenSource(stubTokenSource{}),
 			WithOptOutOfBuiltInTelemetry(),
-			WithDNSResolver(),
+			WithDNSAllowedTargets(testAllowedTarget),
 		)
 		if err != nil {
 			t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
 		}
 		defer d.Close()
-		d.resolver = alloydb.NewDNSResolver(&fakeNetResolver{err: errors.New("dns down")})
+		d.resolver = newTestDNSResolver(t, &fakeNetResolver{err: errors.New("dns down")})
 		_, err = d.Dial(ctx, testWriteEndpoint)
 		var refErr *errtype.RefreshError
 		if !errors.As(err, &refErr) {
@@ -854,7 +906,7 @@ func TestDialerDNSNameErrors(t *testing.T) {
 	})
 }
 
-func TestWithDNSResolverSelectsResolver(t *testing.T) {
+func TestWithDNSAllowedTargetsSelectsResolver(t *testing.T) {
 	ctx := context.Background()
 	d, err := NewDialer(ctx, WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry())
 	if err != nil {
@@ -865,14 +917,32 @@ func TestWithDNSResolverSelectsResolver(t *testing.T) {
 		t.Errorf("default resolver = %T, want %T", d.resolver, want)
 	}
 
-	d2, err := NewDialer(ctx,
-		WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry(), WithDNSResolver())
-	if err != nil {
-		t.Fatal(err)
+	want := newTestDNSResolver(t, net.DefaultResolver)
+	tcs := []struct {
+		desc string
+		opts []Option
+	}{
+		{
+			desc: "WithDNSAllowedTargets",
+			opts: []Option{WithDNSAllowedTargets(testAllowedTarget)},
+		},
+		{
+			desc: "deprecated WithDNSResolver and WithDNSAllowedTargets",
+			opts: []Option{WithDNSResolver(), WithDNSAllowedTargets(testAllowedTarget)}, //nolint:staticcheck // testing the deprecated option
+		},
 	}
-	defer d2.Close()
-	if want := alloydb.NewDNSResolver(net.DefaultResolver); d2.resolver != want {
-		t.Errorf("WithDNSResolver() resolver = %v, want %v", d2.resolver, want)
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			opts := append([]Option{WithTokenSource(stubTokenSource{}), WithOptOutOfBuiltInTelemetry()}, tc.opts...)
+			d2, err := NewDialer(ctx, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d2.Close()
+			if !reflect.DeepEqual(d2.resolver, want) {
+				t.Errorf("resolver = %v, want %v", d2.resolver, want)
+			}
+		})
 	}
 }
 

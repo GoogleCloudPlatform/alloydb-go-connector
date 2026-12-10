@@ -76,12 +76,20 @@ func newDialerConfig(opts ...Option) (*dialerConfig, error) {
 		d.credentials != nil && d.credentialsJSON != nil:                              "incompatible options: WithCredentials cannot be used with WithCredentialsJSON",
 		d.credentials != nil && d.tokenProvider != nil:                                "incompatible options: WithCredentials cannot be used with WithTokenSource",
 		d.adminAPIEndpoint != "" && d.clientUniverseDomain() != defaultUniverseDomain: "incompatible options: WithAdminAPIEndpoint cannot be used with TPC UniverseDomain",
-		d.failoverPeriod < 0: "invalid option: WithFailoverPeriod must not be negative",
+		d.failoverPeriod < 0:                           "invalid option: WithFailoverPeriod must not be negative",
+		d.useDNSResolver && len(d.allowedTargets) == 0: "missing option: DNS resolution requires at least one target in WithDNSAllowedTargets",
 	}
 	for bad, msg := range badPairs {
 		if bad {
 			return nil, errors.New(msg)
 		}
+	}
+	if d.useDNSResolver {
+		a, err := alloydb.NewAllowlist(d.allowedTargets)
+		if err != nil {
+			return nil, err
+		}
+		d.allowlist = a
 	}
 
 	// When WithUniverseDomain is not set, fall back to the environment variable
@@ -258,6 +266,11 @@ type dialerConfig struct {
 	// failoverPeriod is how often the Dialer checks whether a DNS name
 	// passed to Dial points to a different instance.
 	failoverPeriod time.Duration
+	// allowedTargets are the projects, clusters, and instances that a DNS
+	// name passed to Dial may resolve to.
+	allowedTargets []string
+	// allowlist is the parsed form of allowedTargets.
+	allowlist alloydb.Allowlist
 }
 
 // WithUniverseDomain configures the underlying AlloyDB Admin API client and
@@ -556,16 +569,53 @@ func WithOptOutOfBuiltInTelemetry() Option {
 	}
 }
 
-// WithDNSResolver configures Dial to also accept a DNS name, such as an
-// AlloyDB write endpoint, in addition to an instance URI. When given a DNS
-// name, Dial resolves its TXT record, which must hold an instance URI in the
-// format
+// WithDNSAllowedTargets configures Dial to also accept a DNS name, such as an
+// AlloyDB write endpoint, in addition to an instance URI, and limits the
+// instances that a DNS name may resolve to. When given a DNS name, Dial
+// resolves its TXT record, which must hold an instance URI in the format
 // projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>,
 // and connects to that instance. The TLS connection verifies the server
 // certificate against the DNS name.
 //
+// Because the TXT record of a DNS name decides which instance the Dialer
+// connects to, the allowed targets guard against a tampered or misconfigured
+// record redirecting connections to an unintended instance. Each target is
+// one of:
+//
+//   - an instance URI, allowing that instance:
+//     projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>
+//   - a cluster URI, allowing any instance in the cluster:
+//     projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>
+//   - a project URI, allowing any instance in the project:
+//     projects/<PROJECT>
+//
+// AlloyDB write endpoint TXT records name the project by its number (e.g.
+// projects/123456789/...), not its ID. Targets are compared exactly, so they
+// must also use the project number.
+//
+// When the TXT record of a DNS name points to an instance that no target
+// allows, Dial returns an error, and the periodic check of the record (see
+// WithFailoverPeriod) leaves existing connections open. NewDialer returns an
+// error if no targets are given or a target is malformed.
+//
+// The allowed targets do not restrict instance URIs passed directly to Dial.
+// Repeated uses of WithDNSAllowedTargets add to the allowed targets.
+//
 // AlloyDB write endpoint DNS names only resolve from within the VPC network of
 // the cluster.
+func WithDNSAllowedTargets(targets ...string) Option {
+	return func(d *dialerConfig) {
+		d.useDNSResolver = true
+		d.allowedTargets = append(d.allowedTargets, targets...)
+	}
+}
+
+// WithDNSResolver configures Dial to also accept a DNS name, such as an
+// AlloyDB write endpoint. It requires WithDNSAllowedTargets, which also
+// enables DNS names on its own. NewDialer returns an error when
+// WithDNSResolver is used without it.
+//
+// Deprecated: Use WithDNSAllowedTargets.
 func WithDNSResolver() Option {
 	return func(d *dialerConfig) {
 		d.useDNSResolver = true
@@ -573,14 +623,14 @@ func WithDNSResolver() Option {
 }
 
 // WithFailoverPeriod configures how often the Dialer checks the TXT record of
-// each DNS name passed to Dial (see WithDNSResolver). When the record points
+// each DNS name passed to Dial (see WithDNSAllowedTargets). When the record points
 // to a different instance, for example after a switchover or failover, the
 // Dialer closes the connections dialed through that name so connection pools
 // reconnect to the new instance. The default is 30 seconds.
 //
 // A period of 0 disables the check, so connections dialed through a DNS name
 // stay open after the name points to a different instance. WithFailoverPeriod
-// has no effect without WithDNSResolver.
+// has no effect without WithDNSAllowedTargets.
 func WithFailoverPeriod(p time.Duration) Option {
 	return func(d *dialerConfig) {
 		d.failoverPeriod = p

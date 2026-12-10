@@ -285,10 +285,31 @@ config.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, e
 
 ### Write Endpoint (DNS)
 
-Pass `WithDNSResolver()` to connect using an AlloyDB write endpoint DNS name
-(whose TXT record holds the target instance URI) in addition to an instance URI.
-Write endpoint DNS names only resolve from within the [VPC Network][vpc] of the
-cluster.
+Pass `WithDNSAllowedTargets(...)` to connect using an AlloyDB write endpoint DNS
+name (whose TXT record holds the target instance URI) in addition to an
+instance URI. Write endpoint DNS names only resolve from within the
+[VPC Network][vpc] of the cluster.
+
+The arguments list the instances a DNS name may resolve to, so that a tampered
+or misconfigured DNS record cannot redirect connections to an unintended
+instance. Each target is an instance URI, a cluster URI (allowing any instance
+in the cluster), or a project URI (allowing any instance in the project):
+
+```text
+projects/PROJECT/locations/REGION/clusters/CLUSTER/instances/INSTANCE
+projects/PROJECT/locations/REGION/clusters/CLUSTER
+projects/PROJECT
+```
+
+AlloyDB write endpoint TXT records name the project by its **number** (for
+example, `projects/123456789/...`), not its ID. Targets are compared exactly, so
+they must also use the project number. Find it with
+`gcloud projects describe PROJECT_ID --format='value(projectNumber)'`, or check
+the record directly with `dig +short TXT <write-endpoint>` from within the VPC.
+
+When the TXT record points to an instance outside the allowed targets, `Dial`
+returns an error. Instance URIs passed directly to `Dial` are not restricted.
+
 The connector re-checks the TXT record every 30 seconds (configurable with
 `WithFailoverPeriod`). When it points to a different instance, the connector
 closes the connections dialed through that name so the connection pool can
@@ -298,7 +319,7 @@ reconnect to the new primary.
 
 ```go
 cleanup, err := postgres.RegisterDriver("alloydb",
-    alloydbconn.WithDNSResolver(),
+    alloydbconn.WithDNSAllowedTargets("projects/123456789/locations/us-central1/clusters/my-cluster"),
 )
 // Pass the write endpoint DNS name as the host in the DSN:
 // "host=my-endpoint.global.alloydb-psa.goog user=... password=... dbname=... sslmode=disable"
@@ -307,7 +328,9 @@ cleanup, err := postgres.RegisterDriver("alloydb",
 **With pgx:**
 
 ```go
-d, err := alloydbconn.NewDialer(ctx, alloydbconn.WithDNSResolver())
+d, err := alloydbconn.NewDialer(ctx,
+    alloydbconn.WithDNSAllowedTargets("projects/123456789/locations/us-central1/clusters/my-cluster"),
+)
 // ...
 config.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
     return d.Dial(ctx, "my-endpoint.global.alloydb-psa.goog")

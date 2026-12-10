@@ -188,7 +188,7 @@ type Dialer struct {
 
 	// resolver converts the instance string passed to Dial into a
 	// DialTarget. By default it parses instance URIs; with
-	// WithDNSResolver it resolves DNS names via TXT records.
+	// WithDNSAllowedTargets it resolves DNS names via TXT records.
 	resolver alloydb.InstanceResolver
 
 	// failoverPeriod is how often each DNSWatcher re-resolves its DNS
@@ -272,7 +272,7 @@ func NewDialer(ctx context.Context, opts ...Option) (*Dialer, error) {
 	}
 	resolver := alloydb.NewURIResolver()
 	if cfg.useDNSResolver {
-		resolver = alloydb.NewDNSResolver(net.DefaultResolver)
+		resolver = alloydb.NewDNSResolver(net.DefaultResolver, cfg.allowlist)
 	}
 	d := &Dialer{
 		closed:                  make(chan struct{}),
@@ -375,9 +375,9 @@ func (d *Dialer) metricRecorder(ctx context.Context, inst alloydb.InstanceURI) t
 // instance argument must be the instance's URI, which is in the format
 // projects/<PROJECT>/locations/<REGION>/clusters/<CLUSTER>/instances/<INSTANCE>
 //
-// If the Dialer was created with WithDNSResolver, instance may also be a DNS
-// name (such as an AlloyDB write endpoint) whose TXT record holds an instance
-// URI.
+// If the Dialer was created with WithDNSAllowedTargets, instance may also be a
+// DNS name (such as an AlloyDB write endpoint) whose TXT record holds the URI
+// of an allowed instance.
 func (d *Dialer) Dial(ctx context.Context, instance string, opts ...DialOption) (conn net.Conn, err error) {
 	select {
 	case <-d.closed:

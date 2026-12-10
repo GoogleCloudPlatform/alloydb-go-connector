@@ -81,6 +81,18 @@ func TestNewDialerConfig_IncompatibleOptions(t *testing.T) {
 			desc: "WithCredentials and WihtTokenSource",
 			opts: []Option{WithCredentials(&auth.Credentials{}), WithTokenSource(nullTokenSource{})},
 		},
+		{
+			desc: "deprecated WithDNSResolver without WithDNSAllowedTargets",
+			opts: []Option{WithDNSResolver()}, //nolint:staticcheck // testing the deprecated option
+		},
+		{
+			desc: "WithDNSAllowedTargets without targets",
+			opts: []Option{WithDNSAllowedTargets()},
+		},
+		{
+			desc: "WithDNSAllowedTargets with a malformed target",
+			opts: []Option{WithDNSAllowedTargets("projects/my-project", "my-project")},
+		},
 	}
 
 	for _, tc := range tcs {

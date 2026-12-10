@@ -17,6 +17,7 @@ package alloydb
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"cloud.google.com/go/alloydbconn/errtype"
@@ -47,6 +48,109 @@ func mustParse(t *testing.T, s string) InstanceURI {
 		t.Fatalf("ParseInstURI(%q): %v", s, err)
 	}
 	return u
+}
+
+// testAllowlist allows any instance in the project of testURI.
+func testAllowlist(t *testing.T) Allowlist {
+	t.Helper()
+	a, err := NewAllowlist([]string{"projects/my-proj"})
+	if err != nil {
+		t.Fatalf("NewAllowlist: %v", err)
+	}
+	return a
+}
+
+func TestNewAllowlistErrors(t *testing.T) {
+	tcs := []string{
+		"",
+		"my-proj",
+		"projects/",
+		"projects/my-proj/",
+		"projects/my-proj/locations/us-central1",
+		"projects/my-proj/locations/us-central1/clusters/",
+		"projects/my-proj/locations/us-central1/clusters/my-cluster/",
+		"projects/my-proj/locations/us-central1/clusters/my-cluster/instances/",
+		"projects/my-proj/locations/us-central1/clusters/my-cluster/instances/my-inst/extra",
+		"projects/my-proj/clusters/my-cluster",
+		" projects/my-proj",
+		"x/projects/my-proj",
+	}
+	for _, tc := range tcs {
+		t.Run(tc, func(t *testing.T) {
+			_, err := NewAllowlist([]string{"projects/other-proj", tc})
+			var cfgErr *errtype.ConfigError
+			if !errors.As(err, &cfgErr) {
+				t.Errorf("NewAllowlist(%q): want *errtype.ConfigError, got %T: %v", tc, err, err)
+			}
+		})
+	}
+}
+
+func TestAllowlistAllows(t *testing.T) {
+	u := mustParse(t, testURI)
+	tcs := []struct {
+		desc    string
+		targets []string
+		want    bool
+	}{
+		{desc: "no targets", targets: nil, want: false},
+		{desc: "matching project", targets: []string{"projects/my-proj"}, want: true},
+		{desc: "other project", targets: []string{"projects/other-proj"}, want: false},
+		{desc: "project prefix is not a match", targets: []string{"projects/my-pro"}, want: false},
+		{
+			desc:    "matching cluster",
+			targets: []string{"projects/my-proj/locations/us-central1/clusters/my-cluster"},
+			want:    true,
+		},
+		{
+			desc:    "cluster in other region",
+			targets: []string{"projects/my-proj/locations/us-east1/clusters/my-cluster"},
+			want:    false,
+		},
+		{
+			desc:    "other cluster",
+			targets: []string{"projects/my-proj/locations/us-central1/clusters/other-cluster"},
+			want:    false,
+		},
+		{
+			desc:    "cluster prefix is not a match",
+			targets: []string{"projects/my-proj/locations/us-central1/clusters/my-clust"},
+			want:    false,
+		},
+		{desc: "matching instance", targets: []string{testURI}, want: true},
+		{
+			desc:    "other instance in cluster",
+			targets: []string{"projects/my-proj/locations/us-central1/clusters/my-cluster/instances/other-inst"},
+			want:    false,
+		},
+		{
+			desc:    "any matching target",
+			targets: []string{"projects/other-proj", testURI},
+			want:    true,
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			a, err := NewAllowlist(tc.targets)
+			if err != nil {
+				t.Fatalf("NewAllowlist(%q): %v", tc.targets, err)
+			}
+			if got := a.Allows(u); got != tc.want {
+				t.Errorf("Allows(%q) with targets %q = %v, want %v", testURI, tc.targets, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("domain-scoped project", func(t *testing.T) {
+		const uri = "projects/google.com:my-proj/locations/us-central1/clusters/my-cluster/instances/my-inst"
+		a, err := NewAllowlist([]string{"projects/google.com:my-proj"})
+		if err != nil {
+			t.Fatalf("NewAllowlist: %v", err)
+		}
+		if !a.Allows(mustParse(t, uri)) {
+			t.Errorf("Allows(%q) = false, want true", uri)
+		}
+	})
 }
 
 func TestIsValidDomain(t *testing.T) {
@@ -118,8 +222,9 @@ func TestDNSResolver(t *testing.T) {
 	want := DialTarget{URI: mustParse(t, testURI), DomainName: testEndpoint}
 
 	t.Run("instance URI is accepted without DNS lookup", func(t *testing.T) {
+		// The allowlist only restricts the targets of DNS names.
 		f := &fakeNetResolver{}
-		got, err := NewDNSResolver(f).Resolve(ctx, testURI)
+		got, err := NewDNSResolver(f, Allowlist{}).Resolve(ctx, testURI)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -133,7 +238,7 @@ func TestDNSResolver(t *testing.T) {
 
 	t.Run("single TXT record", func(t *testing.T) {
 		f := &fakeNetResolver{records: []string{testURI}}
-		got, err := NewDNSResolver(f).Resolve(ctx, testEndpoint)
+		got, err := NewDNSResolver(f, testAllowlist(t)).Resolve(ctx, testEndpoint)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -147,7 +252,7 @@ func TestDNSResolver(t *testing.T) {
 
 	t.Run("whitespace around the record is trimmed", func(t *testing.T) {
 		f := &fakeNetResolver{records: []string{"  " + testURI + "  "}}
-		got, err := NewDNSResolver(f).Resolve(ctx, testEndpoint)
+		got, err := NewDNSResolver(f, testAllowlist(t)).Resolve(ctx, testEndpoint)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -158,7 +263,7 @@ func TestDNSResolver(t *testing.T) {
 
 	t.Run("domain name is normalized (case, trailing dot)", func(t *testing.T) {
 		f := &fakeNetResolver{records: []string{testURI}}
-		r := NewDNSResolver(f)
+		r := NewDNSResolver(f, testAllowlist(t))
 		for _, tc := range []struct {
 			name      string
 			wantQuery string
@@ -182,7 +287,11 @@ func TestDNSResolver(t *testing.T) {
 	t.Run("single TXT record with domain-scoped project", func(t *testing.T) {
 		domainURI := "projects/google.com:my-proj/locations/us-central1/clusters/my-cluster/instances/my-inst"
 		f := &fakeNetResolver{records: []string{domainURI}}
-		got, err := NewDNSResolver(f).Resolve(ctx, testEndpoint)
+		allowed, err := NewAllowlist([]string{domainURI})
+		if err != nil {
+			t.Fatalf("NewAllowlist: %v", err)
+		}
+		got, err := NewDNSResolver(f, allowed).Resolve(ctx, testEndpoint)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -270,10 +379,18 @@ func TestDNSResolver(t *testing.T) {
 			resolver: &fakeNetResolver{records: []string{testURI + "#frag"}},
 			wantCfg:  true,
 		},
+		{
+			desc: "record points to an instance that is not allowed",
+			name: testEndpoint,
+			resolver: &fakeNetResolver{records: []string{
+				"projects/other-proj/locations/us-central1/clusters/my-cluster/instances/my-inst",
+			}},
+			wantCfg: true,
+		},
 	}
 	for _, tc := range errTCs {
 		t.Run(tc.desc, func(t *testing.T) {
-			_, err := NewDNSResolver(tc.resolver).Resolve(ctx, tc.name)
+			_, err := NewDNSResolver(tc.resolver, testAllowlist(t)).Resolve(ctx, tc.name)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -286,5 +403,69 @@ func TestDNSResolver(t *testing.T) {
 				t.Errorf("want *errtype.RefreshError, got %T: %v", err, err)
 			}
 		})
+	}
+}
+
+func TestDNSResolverProjectNumberHint(t *testing.T) {
+	ctx := context.Background()
+	const numberURI = "projects/123456789/locations/us-central1/clusters/my-cluster/instances/my-inst"
+	const hint = "names the project by number"
+
+	tcs := []struct {
+		desc     string
+		targets  []string
+		record   string
+		wantHint bool
+	}{
+		{
+			desc:     "record uses number, targets use project ID",
+			targets:  []string{"projects/my-proj"},
+			record:   numberURI,
+			wantHint: true,
+		},
+		{
+			desc:     "record uses number, a target uses a different number",
+			targets:  []string{"projects/my-proj", "projects/987654321"},
+			record:   numberURI,
+			wantHint: false,
+		},
+		{
+			desc:     "record uses project ID",
+			targets:  []string{"projects/my-proj"},
+			record:   "projects/other-proj/locations/us-central1/clusters/my-cluster/instances/my-inst",
+			wantHint: false,
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			a, err := NewAllowlist(tc.targets)
+			if err != nil {
+				t.Fatalf("NewAllowlist(%q): %v", tc.targets, err)
+			}
+			f := &fakeNetResolver{records: []string{tc.record}}
+			_, err = NewDNSResolver(f, a).Resolve(ctx, testEndpoint)
+			var cfgErr *errtype.ConfigError
+			if !errors.As(err, &cfgErr) {
+				t.Fatalf("want *errtype.ConfigError, got %T: %v", err, err)
+			}
+			if got := strings.Contains(err.Error(), hint); got != tc.wantHint {
+				t.Errorf("error %q contains hint = %v, want %v", err, got, tc.wantHint)
+			}
+		})
+	}
+}
+
+func TestIsProjectNumber(t *testing.T) {
+	tcs := map[string]bool{
+		"123456789":          true,
+		"my-proj":            false,
+		"google.com:my-proj": false,
+		"proj123":            false,
+		"":                   false,
+	}
+	for in, want := range tcs {
+		if got := isProjectNumber(in); got != want {
+			t.Errorf("isProjectNumber(%q) = %v, want %v", in, got, want)
+		}
 	}
 }
