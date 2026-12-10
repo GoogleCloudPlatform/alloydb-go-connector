@@ -19,6 +19,8 @@ applications. It provides:
 
 - **Secure connections** — TLS 1.3 encryption and identity verification,
   independent of the database protocol
+- **Post-quantum key exchange** — hybrid ML-KEM key exchange by default (see
+  [Post-Quantum Cryptography](#post-quantum-cryptography))
 - **IAM-based authorization** — controls who can connect to your AlloyDB
   instances using Google Cloud IAM
 - **No certificate management** — no SSL certificates, firewall rules, or IP
@@ -100,6 +102,7 @@ gcloud auth application-default login
   - [Private Service Connect (PSC)](#private-service-connect-psc)
 - [IAM Database Authentication](#iam-database-authentication)
 - [Configuring the Dialer](#configuring-the-dialer)
+- [Post-Quantum Cryptography](#post-quantum-cryptography)
 - [Observability](#observability)
 - [Debug Logging](#debug-logging)
 - [Support Policy](#support-policy)
@@ -415,6 +418,16 @@ d, err := alloydbconn.NewDialer(ctx,
 ```
 
 For all available options, see the [`alloydbconn.Option` reference][pkg-docs].
+
+## Post-Quantum Cryptography
+
+The connector negotiates the hybrid post-quantum key exchange
+`X25519MLKEM768` automatically, protecting database traffic against
+"harvest now, decrypt later" attacks. There is nothing to configure: Go 1.24
+and later offer `X25519MLKEM768` by default, and this module requires a newer
+Go release than that.
+
+To opt out, set `GODEBUG=tlsmlkem=0`.
 
 ## Observability
 
