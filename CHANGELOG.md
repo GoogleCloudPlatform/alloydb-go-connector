@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.21.0](https://github.com/GoogleCloudPlatform/alloydb-go-connector/compare/v1.20.0...v1.21.0) (2026-12-10)
+
+
+### Features
+
+* require allowed targets for DNS resolution ([#872](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/872)) ([cf64191](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/cf6419163484403c8b4252b6a852920fdc46d52f))
+
+
+### Bug Fixes
+
+* bound metadataExchange response size and downscope WithCredentials login tokens ([#871](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/871)) ([3af3841](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/3af3841346abd66d769b3dade09e02f50d70cb42))
+* close the shared metric client only when the Dialer closes ([#861](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/861)) ([2d8570a](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/2d8570ac29ed85b663472c599c3c8be6861772be))
+* correctly honor universe domain ([#856](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/856)) ([f7af596](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/f7af59650248a889db970a868db979c156ee2e56))
+* disable async OAuth2 token refresh when lazy refresh is enabled ([#862](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/862)) ([4039ffe](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/4039ffe311cd4ce6e458ce474c250326d11b34bb))
+* **dns:** canonicalize TXT lookup domain names to absolute FQDNs ([#874](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/874)) ([b93cfd1](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/b93cfd1195b5667de599d1d9304c0f23e3bb575a))
+* honor universe domain with WithTokenSource ([#859](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/859)) ([b0e922e](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/b0e922eace463872a66db70aea121c50304c7f2d))
+* replace deprecated Cloud Monitoring exporter ([#873](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/873)) ([ed5756c](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/ed5756c1ae11f8d0466a3d694e42b0a56e4b4686))
+* strictly validate instance URI format ([#855](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/855)) ([3f7f96d](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/3f7f96d4e74acc7d5acad1d8cb81c0ab6a017406))
+* track connection before registering with DNS watcher ([#851](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/851)) ([59efd0b](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/59efd0b5a7aab169a0e39ad3284d5acd8a315efc))
+* update dependencies to latest ([#857](https://github.com/GoogleCloudPlatform/alloydb-go-connector/issues/857)) ([d3aed1f](https://github.com/GoogleCloudPlatform/alloydb-go-connector/commit/d3aed1f65c0d59b94686e8febea243b78588da41))
+
 ## [1.20.0](https://github.com/GoogleCloudPlatform/alloydb-go-connector/compare/v1.19.3...v1.20.0) (2026-11-12)
 
 
