@@ -435,6 +435,9 @@ func WithHTTPClient(client *http.Client) Option {
 
 // WithAdminAPIEndpoint configures the underlying AlloyDB Admin API client to
 // use the provided URL.
+//
+// When the endpoint is not googleapis.com or one of its subdomains, built-in
+// telemetry is disabled.
 func WithAdminAPIEndpoint(url string) Option {
 	return func(d *dialerConfig) {
 		d.adminAPIEndpoint = url
@@ -562,7 +565,8 @@ func WithOptOutOfAdvancedConnectionCheck() Option {
 // disable this telemetry, provide this option when initializing a Dialer.
 //
 // Built-in telemetry is always disabled when the Dialer targets a universe
-// domain other than googleapis.com (see WithUniverseDomain).
+// domain other than googleapis.com (see WithUniverseDomain) or an Admin API
+// endpoint outside googleapis.com (see WithAdminAPIEndpoint).
 func WithOptOutOfBuiltInTelemetry() Option {
 	return func(d *dialerConfig) {
 		d.disableBuiltInTelemetry = true
