@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -1166,6 +1168,130 @@ func TestDialRefreshesExpiredCertificates(t *testing.T) {
 	d.lock.RUnlock()
 	if ok {
 		t.Fatal("bad instance was not removed from the cache")
+	}
+}
+
+func TestDialerKeepsCacheWhenCallerContextEnds(t *testing.T) {
+	// The connection info cache is shared by every caller dialing the same
+	// instance. When a caller's context ends while it waits for connection
+	// info, the dialer must not close the cache, since that would fail the
+	// other callers too.
+	d, err := NewDialer(context.Background(),
+		WithTokenSource(stubTokenSource{}),
+		WithOptOutOfBuiltInTelemetry(),
+	)
+	if err != nil {
+		t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+
+	tcs := []struct {
+		desc  string
+		calls []connectionInfoResp
+	}{
+		{
+			desc:  "initial connection info",
+			calls: []connectionInfoResp{{err: context.Canceled}},
+		},
+		{
+			desc: "connection info after expired certificate",
+			calls: []connectionInfoResp{
+				{info: alloydb.ConnectionInfo{
+					Expiration: time.Now().Add(-10 * time.Hour),
+				}},
+				{err: context.Canceled},
+			},
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.desc, func(t *testing.T) {
+			inst, _ := alloydb.ParseInstURI(testInstanceURI)
+			spy := &spyConnectionInfoCache{connectInfoCalls: tc.calls}
+			d.lock.Lock()
+			d.cache[inst] = monitoredCache{connectionInfoCache: spy}
+			d.lock.Unlock()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := d.Dial(ctx, testInstanceURI)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("want = %v, got = %v", context.Canceled, err)
+			}
+			if spy.CloseWasCalled() {
+				t.Fatal("Close was called, want cache left open")
+			}
+			d.lock.RLock()
+			_, ok := d.cache[inst]
+			d.lock.RUnlock()
+			if !ok {
+				t.Fatal("cache was removed, want cache kept")
+			}
+		})
+	}
+}
+
+func TestDialerCallerContextDoesNotFailConcurrentDial(t *testing.T) {
+	// An Admin API that never answers keeps the first refresh in flight, so
+	// both Dial calls below wait on the same refresh-ahead cache.
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-done:
+			}
+		},
+	))
+	defer srv.Close()
+	defer close(done)
+
+	ctx := context.Background()
+	c, err := alloydbadmin.NewAlloyDBAdminRESTClient(ctx,
+		option.WithHTTPClient(srv.Client()),
+		option.WithEndpoint(srv.URL),
+	)
+	if err != nil {
+		t.Fatalf("expected NewClient to succeed, but got error: %v", err)
+	}
+	d, err := NewDialer(ctx,
+		WithTokenSource(stubTokenSource{}),
+		WithOptOutOfBuiltInTelemetry(),
+		WithRefreshTimeout(time.Minute),
+	)
+	if err != nil {
+		t.Fatalf("expected NewDialer to succeed, but got error: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	d.client = c
+
+	const longTimeout = time.Second
+	longErr := make(chan error, 1)
+	var longElapsed time.Duration
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, longTimeout)
+		defer cancel()
+		start := time.Now()
+		_, err := d.Dial(ctx, testInstanceURI)
+		longElapsed = time.Since(start)
+		longErr <- err
+	}()
+
+	// Give the long Dial time to start waiting on the cache, then start and
+	// abandon a short Dial for the same instance.
+	time.Sleep(50 * time.Millisecond)
+	shortCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if _, err := d.Dial(shortCtx, testInstanceURI); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("short Dial: want = %v, got = %v", context.DeadlineExceeded, err)
+	}
+
+	err = <-longErr
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("long Dial: want = %v, got = %v", context.DeadlineExceeded, err)
+	}
+	// Allow for the 50ms head start and some scheduling slack.
+	if floor := longTimeout - 100*time.Millisecond; longElapsed < floor {
+		t.Fatalf("long Dial returned after %v, want at least %v", longElapsed, floor)
 	}
 }
 
