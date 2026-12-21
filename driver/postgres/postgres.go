@@ -67,6 +67,33 @@ func (p *pgDriver) Open(name string) (driver.Conn, error) {
 
 }
 
+// OpenConnector implements driver.DriverContext. When database/sql opens a
+// connection through the returned connector, the caller's context is used to
+// dial the AlloyDB instance. Without it, database/sql falls back to Open,
+// which ignores the caller's context and holds a connection pool slot until
+// the dial completes or pgx's internal 60 second timeout elapses.
+func (p *pgDriver) OpenConnector(name string) (driver.Connector, error) {
+	dbURI, err := p.dbURI(name)
+	if err != nil {
+		return nil, err
+	}
+	c, err := stdlib.GetDefaultDriver().(driver.DriverContext).OpenConnector(dbURI)
+	if err != nil {
+		return nil, err
+	}
+	return &pgConnector{Connector: c, driver: p}, nil
+}
+
+// pgConnector wraps pgx's connector so that Driver reports the registered
+// AlloyDB driver rather than pgx's default driver.
+type pgConnector struct {
+	driver.Connector
+	driver *pgDriver
+}
+
+// Driver returns the AlloyDB driver that created the connector.
+func (c *pgConnector) Driver() driver.Driver { return c.driver }
+
 // dbURI registers a driver using the provided DSN. If the name has already
 // been registered, dbURI returns the existing registration.
 func (p *pgDriver) dbURI(name string) (string, error) {
