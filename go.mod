@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/alloydb v1.34.0
-	cloud.google.com/go/auth v0.24.7
+	cloud.google.com/go/auth v0.24.8
 	cloud.google.com/go/auth/oauth2adapt v0.3.1
 	cloud.google.com/go/monitoring v1.33.0
 	github.com/google/go-cmp v0.7.0
