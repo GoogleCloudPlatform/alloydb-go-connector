@@ -446,7 +446,7 @@ func (d *Dialer) Dial(ctx context.Context, instance string, opts ...DialOption) 
 	ci, err := cache.ConnectionInfo(ctx)
 	if err != nil {
 		attrs.DialStatus = telv2.DialCacheError
-		d.removeCached(ctx, inst, cache, err)
+		d.removeCachedUnlessCallerDone(ctx, inst, cache, err)
 		endInfo(err)
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (d *Dialer) Dial(ctx context.Context, instance string, opts ...DialOption) 
 		// Block on refreshed connection info
 		ci, err = cache.ConnectionInfo(ctx)
 		if err != nil {
-			d.removeCached(ctx, inst, cache, err)
+			d.removeCachedUnlessCallerDone(ctx, inst, cache, err)
 			attrs.DialStatus = telv2.DialCacheError
 			return nil, err
 		}
@@ -625,6 +625,27 @@ func (d *Dialer) watchDomain(name string) (*alloydb.DNSWatcher, error) {
 	}
 	return w, nil
 
+}
+
+// removeCachedUnlessCallerDone removes the cache after a failed
+// ConnectionInfo call, unless the caller's context has ended. The cache is
+// shared by all callers dialing the same instance, so one caller giving up
+// says nothing about the cache's health. Closing it would cancel the
+// in-flight refresh and fail every other caller waiting on it.
+func (d *Dialer) removeCachedUnlessCallerDone(
+	ctx context.Context,
+	i alloydb.InstanceURI, c connectionInfoCache, err error,
+) {
+	if ctx.Err() != nil {
+		d.logger.Debugf(
+			ctx,
+			"[%v] Keeping connection info cache, caller context ended: %v",
+			i.String(),
+			err,
+		)
+		return
+	}
+	d.removeCached(ctx, i, c, err)
 }
 
 // removeCached stops all background refreshes and deletes the connection
