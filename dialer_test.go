@@ -1448,6 +1448,19 @@ func TestDialerBuiltInTelemetryUniverseDomain(t *testing.T) {
 			opts:        []Option{WithUniverseDomain("googleapis.com")},
 			wantEnabled: true,
 		},
+		{
+			desc: "custom admin API endpoint outside googleapis.com",
+			opts: []Option{WithAdminAPIEndpoint("https://alloydb-api.example.com")},
+		},
+		{
+			desc: "custom admin API endpoint as host and port",
+			opts: []Option{WithAdminAPIEndpoint("localhost:8080")},
+		},
+		{
+			desc:        "admin API endpoint under googleapis.com",
+			opts:        []Option{WithAdminAPIEndpoint("https://alloydb.us-central1.rep.googleapis.com/")},
+			wantEnabled: true,
+		},
 	}
 	for _, tc := range tcs {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -1475,6 +1488,33 @@ func TestDialerBuiltInTelemetryUniverseDomain(t *testing.T) {
 			_, isNull := mr.(telv2.NullMetricRecorder)
 			if isNull == tc.wantEnabled {
 				t.Fatalf("metric recorder = %T, want enabled = %v", mr, tc.wantEnabled)
+			}
+		})
+	}
+}
+
+func TestIsDefaultUniverseEndpoint(t *testing.T) {
+	tcs := []struct {
+		endpoint string
+		want     bool
+	}{
+		{endpoint: "alloydb.googleapis.com", want: true},
+		{endpoint: "https://alloydb.googleapis.com/", want: true},
+		{endpoint: "alloydb.googleapis.com:443", want: true},
+		{endpoint: "https://alloydb-xyz.p.googleapis.com", want: true},
+		{endpoint: "ALLOYDB.GOOGLEAPIS.COM.", want: true},
+		{endpoint: "googleapis.com", want: true},
+		{endpoint: "https://alloydb-api.example.com", want: false},
+		{endpoint: "localhost:8080", want: false},
+		{endpoint: "http://127.0.0.1:9000/v1", want: false},
+		{endpoint: "alloydb.apis-tpclp.goog", want: false},
+		{endpoint: "notgoogleapis.com", want: false},
+		{endpoint: "googleapis.com.example.com", want: false},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			if got := isDefaultUniverseEndpoint(tc.endpoint); got != tc.want {
+				t.Fatalf("isDefaultUniverseEndpoint(%q) = %v, want %v", tc.endpoint, got, tc.want)
 			}
 		})
 	}

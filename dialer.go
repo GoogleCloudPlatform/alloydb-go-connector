@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -202,6 +203,21 @@ type Dialer struct {
 	domains map[string]*alloydb.DNSWatcher
 }
 
+// isDefaultUniverseEndpoint reports whether endpoint, given as a URL or as
+// host[:port], is googleapis.com or one of its subdomains.
+func isDefaultUniverseEndpoint(endpoint string) bool {
+	e := strings.TrimSpace(endpoint)
+	if !strings.Contains(e, "://") {
+		e = "//" + e
+	}
+	u, err := url.Parse(e)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return host == defaultUniverseDomain || strings.HasSuffix(host, "."+defaultUniverseDomain)
+}
+
 type nullLogger struct{}
 
 func (nullLogger) Debugf(context.Context, string, ...any) {}
@@ -243,9 +259,12 @@ func NewDialer(ctx context.Context, opts ...Option) (*Dialer, error) {
 	}
 	// Built-in metrics are only supported in the default universe (GDU). Only
 	// create the metric client when the caller has not opted out and the
-	// dialer targets the default universe.
+	// dialer targets the default universe. A custom Admin API endpoint outside
+	// googleapis.com also means the dialer does not target the default
+	// universe, so metrics stay off there too.
 	disableBuiltInMetrics := cfg.disableBuiltInTelemetry ||
-		cfg.clientUniverseDomain() != defaultUniverseDomain
+		cfg.clientUniverseDomain() != defaultUniverseDomain ||
+		(cfg.adminAPIEndpoint != "" && !isDefaultUniverseEndpoint(cfg.adminAPIEndpoint))
 	var mClient *monitoring.MetricClient
 	if !disableBuiltInMetrics {
 		// Set the universe domain explicitly so that WithUniverseDomain takes
